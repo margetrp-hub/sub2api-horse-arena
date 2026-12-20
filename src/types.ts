@@ -52,6 +52,7 @@ declare global {
     OH_HAOLEMA_RUNTIME?: {
       apiBase?: string;
       rankingPath?: string;
+      lotteryPath?: string;
       pollMs?: number;
       selfUserId?: number | string;
       source?: RankingSource;

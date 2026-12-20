@@ -1,6 +1,6 @@
 import "./lottery-page.css";
 import { LotteryMachineRuntime } from "./lottery-machine-runtime";
-import { browserSessionHeaders } from "./api/ranking";
+import { authenticatedSessionHeaders, rejectAuthenticatedSession } from "./api/ranking";
 import { ArrowLeft, ArrowRight, CircleHelp, Coins, Gift, LockKeyhole, RefreshCw, Ticket, X } from "lucide";
 import { icon } from "./ui/icons";
 import { PointsAccount } from "./ui/PointsAccount";
@@ -45,7 +45,7 @@ if (!appRoot) {
 
 const root = appRoot;
 const assetBase = import.meta.env.BASE_URL;
-const lotteryApiBase = "/api/lottery";
+const lotteryApiBase = (window.OH_HAOLEMA_RUNTIME?.lotteryPath || "/api/lottery").replace(/\/+$/, "");
 
 const params = new URLSearchParams(window.location.search);
 const previewRequested = params.get("lotteryPreview") === "1";
@@ -256,7 +256,9 @@ async function draw(count: number): Promise<void> {
   render();
   let drawStarted = false;
   try {
+    const sessionHeaders = preview ? {} : await authenticatedSessionHeaders();
     const headers: Record<string, string> = {
+      ...sessionHeaders,
       "Content-Type": "application/json",
       "Idempotency-Key": crypto.randomUUID(),
     };
@@ -264,9 +266,15 @@ async function draw(count: number): Promise<void> {
     const response = await fetch(`${lotteryApiBase}/draw${preview ? "?preview=1" : ""}`, {
       method: "POST",
       headers,
+      credentials: "include",
+      cache: "no-store",
       body: JSON.stringify({ count }),
     });
     const payload = await response.json().catch(() => null) as { success?: boolean; data?: LotteryDrawResponse; message?: string } | null;
+    if (response.status === 401 && !preview) {
+      rejectAuthenticatedSession(sessionHeaders.Authorization);
+      state.loadError = "login";
+    }
     if (!response.ok || !payload?.success || !payload.data) {
       throw new Error(payload?.message || `抽奖服务请求失败（${response.status}）`);
     }
@@ -298,7 +306,9 @@ async function exchangePoints(count: number): Promise<void> {
   state.apiError = null;
   render();
   try {
+    const sessionHeaders = preview ? {} : await authenticatedSessionHeaders();
     const headers: Record<string, string> = {
+      ...sessionHeaders,
       "Content-Type": "application/json",
       "Idempotency-Key": crypto.randomUUID(),
     };
@@ -306,9 +316,15 @@ async function exchangePoints(count: number): Promise<void> {
     const response = await fetch(`${lotteryApiBase}/exchange${preview ? "?preview=1" : ""}`, {
       method: "POST",
       headers,
+      credentials: "include",
+      cache: "no-store",
       body: JSON.stringify({ count }),
     });
     const payload = await response.json().catch(() => null) as { success?: boolean; data?: LotteryStateResponse; message?: string; code?: string } | null;
+    if (response.status === 401 && !preview) {
+      rejectAuthenticatedSession(sessionHeaders.Authorization);
+      state.loadError = "login";
+    }
     if (!response.ok || !payload?.success || !payload.data) {
       if (payload?.code === "insufficient_points") throw new Error("账户积分不足，暂时无法兑换");
       throw new Error(payload?.message || `积分兑换请求失败（${response.status}）`);
@@ -346,20 +362,17 @@ function dismissResult(): void {
 }
 
 async function loadLotteryState(): Promise<void> {
-  if (!previewRequested) {
-    state.phase = "idle";
-    state.apiReady = false;
-    render();
-    return;
-  }
   state.loadError = null;
-  const headers: Record<string, string> = previewRequested ? {} : browserSessionHeaders();
-  if (previewRequested) headers["X-Lottery-Preview"] = "1";
+  let sessionHeaders: Record<string, string> = {};
   try {
+    sessionHeaders = previewRequested ? {} : await authenticatedSessionHeaders();
+    const headers: Record<string, string> = { ...sessionHeaders };
+    if (previewRequested) headers["X-Lottery-Preview"] = "1";
     const response = await fetch(`${lotteryApiBase}/state${previewRequested ? "?preview=1" : ""}`, { headers, credentials: "include", cache: "no-store" });
     const payload = await response.json().catch(() => null) as { success?: boolean; data?: LotteryStateResponse; message?: string } | null;
     if (!response.ok || !payload?.success || !payload.data) {
       if (response.status === 401) {
+        if (!previewRequested) rejectAuthenticatedSession(sessionHeaders.Authorization);
         state.loadError = "login";
         throw new Error("登录后可查看积分");
       }
@@ -387,7 +400,7 @@ async function loadLotteryState(): Promise<void> {
   render();
 }
 
-window.addEventListener("keydown", (event) => {
+function onKeyDown(event: KeyboardEvent): void {
   if (event.key === "Escape" && state.phase === "revealed") dismissResult();
   if (event.key === "Tab" && state.phase === "revealed") {
     const controls = root.querySelectorAll<HTMLButtonElement>(".lottery-result-modal button");
@@ -401,9 +414,21 @@ window.addEventListener("keydown", (event) => {
       first?.focus();
     }
   }
+}
+window.addEventListener("keydown", onKeyDown);
+
+function cleanup(): void {
+  window.removeEventListener("keydown", onKeyDown);
+  activeRuntime?.destroy();
+  activeRuntime = null;
+  pointsAccount.destroy();
+}
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted) return;
+  cleanup();
 });
 
 render();
 void loadLotteryState();
 
-if (import.meta.hot) import.meta.hot.dispose(() => { activeRuntime?.destroy(); pointsAccount.destroy(); });
+if (import.meta.hot) import.meta.hot.dispose(cleanup);
