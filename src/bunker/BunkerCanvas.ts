@@ -98,7 +98,13 @@ interface Particle {
   alpha: number;
   life: number;
   maxLife: number;
-  kind: "spark" | "steam" | "dust";
+  kind: "spark" | "steam" | "dust" | "bubble" | "sleep";
+}
+
+interface FloorMorphWave {
+  floorId: UndergroundFloorId;
+  progress: number;
+  color: string;
 }
 
 interface Floater {
@@ -109,6 +115,7 @@ interface Floater {
   color: string;
   life: number;
   maxLife: number;
+  subtle?: boolean;
 }
 
 export interface BunkerCanvasCallbacks {
@@ -119,7 +126,47 @@ export interface BunkerCanvasCallbacks {
   onGreetVip: (vipId: string, fromInvite: boolean, x: number, y: number) => void;
 }
 
-type RoomKey = "surface" | "shaft" | "b1" | "b2" | "b3" | "deep";
+export type VisualTier = 1 | 2 | 3;
+
+export function getFloorVisualTier(floorId: FloorId, level: number): VisualTier {
+  if (floorId === "surface") return level >= 10 ? 3 : level >= 5 ? 2 : 1;
+  if (floorId === "b8" || floorId === "b9" || floorId === "b10") return 3;
+  if (floorId === "b5" || floorId === "b6" || floorId === "b7") return level >= 5 ? 3 : 2;
+  return level >= 10 ? 3 : level >= 5 ? 2 : 1;
+}
+
+export function getNextVisualTierInfo(
+  floorId: FloorId,
+  level: number,
+): { nextTier: 2 | 3; targetLevel: number; label: string } | null {
+  const cur = getFloorVisualTier(floorId, level);
+  if (cur === 3) return null;
+  if (floorId === "b5" || floorId === "b6" || floorId === "b7") {
+    return { nextTier: 3, targetLevel: 5, label: "T3 殿堂外观" };
+  }
+  if (cur === 1) return { nextTier: 2, targetLevel: 5, label: "T2 进阶外观" };
+  return { nextTier: 3, targetLevel: 10, label: "T3 殿堂外观" };
+}
+
+export function getVisualTierLabel(tier: VisualTier): string {
+  return tier === 3 ? "T3 殿堂" : tier === 2 ? "T2 进阶" : "T1 初创";
+}
+
+type RoomKey =
+  | "surface"
+  | "shaft"
+  | "b1"
+  | "b1_t2"
+  | "b1_t3"
+  | "b2"
+  | "b2_t2"
+  | "b2_t3"
+  | "b3"
+  | "b3_t2"
+  | "b3_t3"
+  | "deep"
+  | "deep_t2"
+  | "deep_t3";
 
 function assetUrl(rel: string): string {
   const base = (import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/");
@@ -194,7 +241,16 @@ export class BunkerCanvas {
 
   private elevatorY = FLOOR_RECTS.b1.elevatorY;
   private elevatorTargetY = FLOOR_RECTS.b1.elevatorY;
+  private elevatorVel = 0;
+  private elevatorBounce = 0;
+  private elevatorBounceVel = 0;
+  private elevatorWasMoving = false;
   private elevatorWait = 1.6;
+
+  private shakeMag = 0;
+  private morphWaves: FloorMorphWave[] = [];
+  private seenVisualTiers = new Map<FloorId, VisualTier>();
+  private passiveTickAt = 3.2;
 
   private bossHits = 0;
   private bossFlashUntil = 0;
@@ -224,7 +280,7 @@ export class BunkerCanvas {
   }
 
   private async loadModularAssets(): Promise<void> {
-    const roomSpecs: Array<[RoomKey, string]> = [
+    const coreSpecs: Array<[RoomKey, string]> = [
       ["surface", "bunker-aaa/room-surface.webp"],
       ["shaft", "bunker-aaa/shaft-tile.webp"],
       ["b1", "bunker-aaa/room-b1.webp"],
@@ -232,15 +288,27 @@ export class BunkerCanvas {
       ["b3", "bunker-aaa/room-b3.webp"],
       ["deep", "bunker-aaa/room-deep.webp"],
     ];
+    const evolutionSpecs: Array<[RoomKey, string]> = [
+      ["b1_t2", "bunker-aaa/room-b1-t2.webp"],
+      ["b1_t3", "bunker-aaa/room-b1-t3.webp"],
+      ["b2_t2", "bunker-aaa/room-b2-t2.webp"],
+      ["b2_t3", "bunker-aaa/room-b2-t3.webp"],
+      ["b3_t2", "bunker-aaa/room-b3-t2.webp"],
+      ["b3_t3", "bunker-aaa/room-b3-t3.webp"],
+      ["deep_t2", "bunker-aaa/room-deep-t2.webp"],
+      ["deep_t3", "bunker-aaa/room-deep-t3.webp"],
+    ];
+
+    const loadRoom = async ([k, rel]: [RoomKey, string]) => {
+      try {
+        this.rooms[k] = await loadImg(rel);
+      } catch {
+        // ignore individual fallback
+      }
+    };
 
     await Promise.all([
-      ...roomSpecs.map(async ([k, rel]) => {
-        try {
-          this.rooms[k] = await loadImg(rel);
-        } catch {
-          // ignore individual fallback
-        }
-      }),
+      ...coreSpecs.map(loadRoom),
       loadImg("bunker-aaa/props/elevator-cage.webp")
         .then((img) => {
           this.elevatorCageImg = bakeWarmElevatorCage(img);
@@ -256,6 +324,9 @@ export class BunkerCanvas {
     if (!this.destroyed) {
       this.ready = Boolean(this.rooms.b1 && this.rooms.b2);
     }
+
+    // Load all 8 T2/T3 multi-tier evolution plates right behind core paint (zero blocking!)
+    await Promise.all(evolutionSpecs.map(loadRoom));
   }
 
   private initAmbientDust(): void {
@@ -314,10 +385,22 @@ export class BunkerCanvas {
     totalTokens: number,
     overclockMult: number,
   ): void {
+    const hadPrev = this.floors.length > 0;
     this.floors = floors;
     this.vipsCatalog = vips;
     this.totalTokens = totalTokens;
     this.overclockMult = overclockMult;
+
+    for (const f of floors) {
+      if (!f.unlocked) continue;
+      const vt = getFloorVisualTier(f.id, f.level);
+      const prev = this.seenVisualTiers.get(f.id);
+      if (hadPrev && prev !== undefined && vt > prev && f.id !== "surface") {
+        this.triggerFloorMorph(f.id, vt === 3 ? "#ffd966" : "#5ce6ff");
+      }
+      this.seenVisualTiers.set(f.id, vt);
+    }
+
     const unlocked = UNDERGROUND_FLOORS.filter((id) => this.isFloorUnlocked(id));
     this.residents.syncCrew(crew, unlocked, FLOOR_BASELINES);
   }
@@ -358,10 +441,22 @@ export class BunkerCanvas {
     const r = FLOOR_RECTS[floorId];
     const cx = r.x + r.w * 0.5;
     const cy = r.y + r.h * 0.5;
-    this.spawnBurst(cx, cy, color, 28);
-    this.floaters.push({ x: cx, y: cy - 16, vy: -38, text, color, life: 1.9, maxLife: 1.9 });
+    this.spawnBurst(cx, cy, color, 34);
+    this.floaters.push({ x: cx, y: cy - 16, vy: -38, text, color, life: 1.95, maxLife: 1.95 });
     this.elevatorTargetY = r.elevatorY;
     this.elevatorWait = 3.2;
+    this.shakeMag = Math.max(this.shakeMag, 3.6);
+    if (floorId !== "surface") {
+      this.triggerFloorMorph(floorId, color);
+    }
+  }
+
+  private triggerFloorMorph(floorId: UndergroundFloorId, color: string): void {
+    this.morphWaves.push({ floorId, progress: 0, color });
+    this.shakeMag = Math.max(this.shakeMag, 4.2);
+    const r = FLOOR_RECTS[floorId];
+    this.spawnBurst(r.x + r.w * 0.35, r.y + r.h * 0.52, color, 20);
+    this.spawnBurst(r.x + r.w * 0.68, r.y + r.h * 0.48, "#ffe7a3", 20);
   }
 
   spawnFloater(x: number, y: number, text: string, color = "#ffe07d"): void {
@@ -395,6 +490,7 @@ export class BunkerCanvas {
   getDebugSnapshot(): {
     ready: boolean;
     modularReady: boolean;
+    evolutionReady: boolean;
     residentCount: number;
     hasActiveVip: boolean;
     activeVipName: string;
@@ -403,9 +499,20 @@ export class BunkerCanvas {
     zoom: number;
     camY: number;
   } {
+    const evolutionReady = Boolean(
+      this.rooms.b1_t2 &&
+        this.rooms.b1_t3 &&
+        this.rooms.b2_t2 &&
+        this.rooms.b2_t3 &&
+        this.rooms.b3_t2 &&
+        this.rooms.b3_t3 &&
+        this.rooms.deep_t2 &&
+        this.rooms.deep_t3,
+    );
     return {
       ready: this.ready,
       modularReady: this.ready && this.residents.hasAtlases() && Boolean(this.elevatorCageImg),
+      evolutionReady,
       residentCount: this.residents.list.length,
       hasActiveVip: Boolean(this.residents.activeVip),
       activeVipName: this.residents.activeVip?.vip.name ?? "",
@@ -414,6 +521,19 @@ export class BunkerCanvas {
       zoom: Number(this.zoom.toFixed(2)),
       camY: Math.round(this.camY),
     };
+  }
+
+  /** Set exact camera coordinates (used for focused inspection / QA) */
+  setCameraInstant(camX: number, camY: number, zoom = 1.0): void {
+    this.zoom = zoom;
+    this.targetZoom = zoom;
+    this.camX = camX;
+    this.targetCamX = camX;
+    this.camY = camY;
+    this.targetCamY = camY;
+    this.clampCamera();
+    this.camX = this.targetCamX;
+    this.camY = this.targetCamY;
   }
 
   private isFloorUnlocked(id: FloorId): boolean {
@@ -683,8 +803,18 @@ export class BunkerCanvas {
 
     const eDiff = this.elevatorTargetY - this.elevatorY;
     if (Math.abs(eDiff) > 2) {
-      this.elevatorY += Math.sign(eDiff) * Math.min(Math.abs(eDiff), 185 * dt);
+      const speed = Math.min(210, 88 + Math.abs(eDiff) * 0.9);
+      const stepY = Math.sign(eDiff) * Math.min(Math.abs(eDiff), speed * dt);
+      this.elevatorY += stepY;
+      this.elevatorVel = stepY / Math.max(0.001, dt);
+      this.elevatorWasMoving = true;
     } else {
+      if (this.elevatorWasMoving) {
+        // Subtle spring-damped arrival settle when brass cage locks into floor landing
+        this.elevatorBounceVel = Math.sign(this.elevatorVel || 1) * 32;
+        this.elevatorWasMoving = false;
+      }
+      this.elevatorVel *= Math.max(0, 1 - dt * 10);
       this.elevatorWait -= dt;
       if (this.elevatorWait <= 0 && !requestedFloor && unlocked.length > 0) {
         const pick = unlocked[Math.floor(Math.random() * unlocked.length)];
@@ -693,55 +823,158 @@ export class BunkerCanvas {
       }
     }
 
-    // Spawn floor-native subtle steam wisps (B2/B5 coolant valves, B3 tea kettle) & B4 drill sparks
-    if (Math.random() < dt * 3.2) {
+    // Harmonic spring damping on elevator arrival
+    const springK = 140;
+    const damp = 14;
+    this.elevatorBounceVel += (-springK * this.elevatorBounce - damp * this.elevatorBounceVel) * dt;
+    this.elevatorBounce += this.elevatorBounceVel * dt;
+    if (Math.abs(this.elevatorBounce) < 0.04 && Math.abs(this.elevatorBounceVel) < 0.1) {
+      this.elevatorBounce = 0;
+      this.elevatorBounceVel = 0;
+    }
+
+    // Micro camera shake decay
+    if (this.shakeMag > 0.04) {
+      this.shakeMag *= Math.exp(-9.5 * dt);
+    } else {
+      this.shakeMag = 0;
+    }
+
+    // Floor evolution / celebration golden shockwaves
+    for (let i = this.morphWaves.length - 1; i >= 0; i -= 1) {
+      this.morphWaves[i].progress += dt * 1.15;
+      if (this.morphWaves[i].progress >= 1.1) {
+        this.morphWaves.splice(i, 1);
+      }
+    }
+
+    // Spawn floor-native subtle steam wisps, cryo coolant bubbles, cat sleep Z motes & drill sparks
+    if (Math.random() < dt * 4.2) {
       for (const id of ["b2", "b5", "b8"] as UndergroundFloorId[]) {
         if (!this.isFloorUnlocked(id)) continue;
         const r = FLOOR_RECTS[id];
-        this.particles.push({
-          x: ROOM_X + ROOM_W * (0.68 + Math.random() * 0.14),
-          y: r.y + 185,
-          vx: (Math.random() - 0.5) * 10,
-          vy: -18 - Math.random() * 14,
-          r: 5 + Math.random() * 7,
-          color: id === "b5" ? "#a6f0ff" : "#d6eff5",
-          alpha: 0.14,
-          life: 1.4,
-          maxLife: 1.4,
-          kind: "steam",
-        });
+        const fl = this.getFloor(id);
+        const vt = getFloorVisualTier(id, fl?.level ?? 1);
+        if (vt <= 2) {
+          // Rising cyan cryo bubbles inside right-hand coolant cylinders
+          const tankX = ROOM_X + ROOM_W * (Math.random() < 0.5 ? 0.818 : 0.892) + (Math.random() - 0.5) * 26;
+          this.particles.push({
+            x: tankX,
+            y: r.y + r.h * 0.78,
+            vx: (Math.random() - 0.5) * 5,
+            vy: -32 - Math.random() * 24,
+            r: 1.8 + Math.random() * 2.4,
+            color: id === "b8" ? "#88ffea" : "#7eeeff",
+            alpha: 0.65,
+            life: 1.35,
+            maxLife: 1.35,
+            kind: "bubble",
+          });
+        } else {
+          // Quantum Tensor Core orbital plasma sparks (T3)
+          const ang = Math.random() * Math.PI * 2;
+          const cx = ROOM_X + ROOM_W * 0.52;
+          const cy = r.y + r.h * 0.52;
+          this.particles.push({
+            x: cx + Math.cos(ang) * 76,
+            y: cy + Math.sin(ang) * 62,
+            vx: -Math.sin(ang) * 32,
+            vy: Math.cos(ang) * 26 - 8,
+            r: 1.8 + Math.random() * 1.4,
+            color: Math.random() < 0.5 ? "#7eeeff" : "#ffe08a",
+            alpha: 0.85,
+            life: 0.75,
+            maxLife: 0.75,
+            kind: "spark",
+          });
+        }
+        if (Math.random() < 0.45) {
+          this.particles.push({
+            x: ROOM_X + ROOM_W * (0.68 + Math.random() * 0.14),
+            y: r.y + 185,
+            vx: (Math.random() - 0.5) * 10,
+            vy: -18 - Math.random() * 14,
+            r: 5 + Math.random() * 7,
+            color: id === "b5" ? "#a6f0ff" : "#d6eff5",
+            alpha: 0.13,
+            life: 1.4,
+            maxLife: 1.4,
+            kind: "steam",
+          });
+        }
       }
-      if (this.isFloorUnlocked("b3")) {
-        const r = FLOOR_RECTS.b3;
+      for (const lId of ["b3", "b6", "b10"] as UndergroundFloorId[]) {
+        if (!this.isFloorUnlocked(lId)) continue;
+        const r = FLOOR_RECTS[lId];
+        // Coffee/tea bar warm curling steam
         this.particles.push({
-          x: ROOM_X + ROOM_W * 0.525,
+          x: ROOM_X + ROOM_W * 0.525 + (Math.random() - 0.5) * 18,
           y: r.y + 236,
           vx: (Math.random() - 0.5) * 6,
           vy: -14 - Math.random() * 10,
           r: 3.5 + Math.random() * 4,
           color: "#fff1d8",
           alpha: 0.14,
-          life: 1.2,
-          maxLife: 1.2,
+          life: 1.25,
+          maxLife: 1.25,
           kind: "steam",
         });
+        // Sleeping ginger cat floating gentle Z mote on right sofa
+        if (Math.random() < 0.28) {
+          this.particles.push({
+            x: ROOM_X + ROOM_W * 0.875 + (Math.random() - 0.5) * 14,
+            y: r.y + r.h * 0.68,
+            vx: 6 + Math.random() * 5,
+            vy: -15 - Math.random() * 6,
+            r: 9,
+            color: "#ffe4b5",
+            alpha: 0.62,
+            life: 1.85,
+            maxLife: 1.85,
+            kind: "sleep",
+          });
+        }
       }
       for (const deepId of ["b4", "b7", "b9"] as UndergroundFloorId[]) {
         if (!this.isFloorUnlocked(deepId)) continue;
         const r = FLOOR_RECTS[deepId];
+        const fl = this.getFloor(deepId);
+        const vt = getFloorVisualTier(deepId, fl?.level ?? 1);
+        const sparkX = vt === 2 ? ROOM_X + ROOM_W * 0.72 : vt === 3 ? ROOM_X + ROOM_W * 0.44 : ROOM_X + ROOM_W * 0.53;
         this.particles.push({
-          x: ROOM_X + ROOM_W * 0.53,
-          y: r.y + 258,
-          vx: 35 + Math.random() * 55,
+          x: sparkX,
+          y: r.y + (vt === 3 ? 210 : 258),
+          vx: (vt === 3 ? (Math.random() - 0.5) * 70 : 35 + Math.random() * 55),
           vy: -45 - Math.random() * 35,
           r: 1.8 + Math.random() * 1.4,
           color: deepId === "b7" ? "#d996ff" : "#ffd36e",
           alpha: 0.9,
-          life: 0.55,
-          maxLife: 0.55,
+          life: 0.58,
+          maxLife: 0.58,
           kind: "spark",
         });
       }
+    }
+
+    // Periodic living idle production tick from active unlocked rooms
+    if (this.tick >= this.passiveTickAt && unlocked.length > 0) {
+      const pick = unlocked[Math.floor(Math.random() * unlocked.length)];
+      const fl = this.getFloor(pick);
+      const r = FLOOR_RECTS[pick];
+      if (fl && fl.effectiveYield > 0) {
+        const tickAmt = Math.max(1, Math.round((fl.effectiveYield * this.overclockMult) / 12));
+        this.floaters.push({
+          x: r.x + r.w * (0.34 + Math.random() * 0.48),
+          y: r.y + r.h * 0.42,
+          vy: -22,
+          text: `+${tickAmt}`,
+          color: this.overclockMult >= 1.5 ? "#7eeeff" : "#f7d484",
+          life: 1.45,
+          maxLife: 1.45,
+          subtle: true,
+        });
+      }
+      this.passiveTickAt = this.tick + 3.2 + Math.random() * 2.2;
     }
 
     for (let i = this.particles.length - 1; i >= 0; i -= 1) {
@@ -755,6 +988,7 @@ export class BunkerCanvas {
       } else {
         if (p.kind === "spark") p.vy += 175 * dt;
         if (p.kind === "steam") p.r += 4.5 * dt;
+        if (p.kind === "bubble") p.x += Math.sin(this.tick * 6 + i) * 7 * dt;
         p.life -= dt;
         if (p.life <= 0) this.particles.splice(i, 1);
       }
@@ -820,7 +1054,9 @@ export class BunkerCanvas {
       return;
     }
 
-    ctx.translate(t.offsetX, t.offsetY);
+    const shakeX = this.shakeMag > 0.05 ? Math.sin(this.tick * 58) * this.shakeMag : 0;
+    const shakeY = this.shakeMag > 0.05 ? Math.cos(this.tick * 47) * this.shakeMag * 0.85 : 0;
+    ctx.translate(t.offsetX + shakeX, t.offsetY + shakeY);
     ctx.scale(t.scale, t.scale);
 
     const maxWorldY = this.maxVisibleWorldY();
@@ -834,6 +1070,7 @@ export class BunkerCanvas {
     }
 
     this.drawIndependentBrassElevator(ctx);
+    this.drawFloorMorphWaves(ctx);
     this.drawParticles(ctx);
     this.drawEventBubbles(ctx);
     this.drawFloaters(ctx);
@@ -842,53 +1079,267 @@ export class BunkerCanvas {
   }
 
   private drawBedrockAndShaft(ctx: CanvasRenderingContext2D, maxWorldY: number): void {
+    const totalH = maxWorldY - SURFACE_H + 140;
+    // 1. Rich subterranean geological bedrock base gradient
     const bg = ctx.createLinearGradient(0, SURFACE_H, 0, maxWorldY);
-    bg.addColorStop(0, "#291c13");
-    bg.addColorStop(0.5, "#1d130e");
-    bg.addColorStop(1, "#120c09");
+    bg.addColorStop(0, "#211610");
+    bg.addColorStop(0.45, "#17100c");
+    bg.addColorStop(1, "#0d0907");
     ctx.fillStyle = bg;
-    ctx.fillRect(0, SURFACE_H, WORLD_W, maxWorldY - SURFACE_H + 140);
+    ctx.fillRect(0, SURFACE_H, WORLD_W, totalH);
 
-    ctx.fillStyle = "rgba(86, 56, 36, 0.22)";
-    for (let y = SURFACE_H + 24; y < maxWorldY; y += 72) {
-      ctx.fillRect(0, y, SHAFT_X - 4, 24);
-      ctx.fillRect(ROOM_X + ROOM_W + 10, y + 18, WORLD_W - (ROOM_X + ROOM_W), 28);
-    }
+    // 2. Layered rock strata & subtle fractured mineral veins on outer side bedrock (replaces flat brown stripes!)
+    const drawRockMargin = (mx: number, mw: number, seedOffset: number) => {
+      if (mw <= 2) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(mx, SURFACE_H, mw, totalH);
+      ctx.clip();
 
+      for (let sy = SURFACE_H; sy < maxWorldY + 80; sy += 38) {
+        const idx = Math.floor((sy - SURFACE_H) / 38) + seedOffset;
+        const shade = (idx * 37) % 5;
+        ctx.fillStyle =
+          shade === 0
+            ? "rgba(56, 39, 28, 0.34)"
+            : shade === 1
+              ? "rgba(38, 26, 18, 0.42)"
+              : shade === 2
+                ? "rgba(74, 51, 34, 0.24)"
+                : "rgba(22, 15, 11, 0.45)";
+        const jag1 = ((idx * 17) % 11) - 5;
+        const jag2 = ((idx * 29) % 13) - 6;
+        ctx.beginPath();
+        ctx.moveTo(mx, sy);
+        ctx.lineTo(mx + mw * 0.48, sy + jag1);
+        ctx.lineTo(mx + mw, sy + jag2);
+        ctx.lineTo(mx + mw, sy + 42 + jag1);
+        ctx.lineTo(mx + mw * 0.52, sy + 39 + jag2);
+        ctx.lineTo(mx, sy + 40);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp subtle sedimentary highlight line
+        ctx.strokeStyle = "rgba(148, 108, 72, 0.12)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(mx, sy + 1);
+        ctx.lineTo(mx + mw * 0.48, sy + jag1 + 1);
+        ctx.lineTo(mx + mw, sy + jag2 + 1);
+        ctx.stroke();
+      }
+
+      // Vertical weathered copper/iron subterranean utility conduit with periodic flange collars
+      const pipeX = mx === 0 ? mx + mw - 28 : mx + 26;
+      const pipeGrad = ctx.createLinearGradient(pipeX - 5, 0, pipeX + 5, 0);
+      pipeGrad.addColorStop(0, "#1c120c");
+      pipeGrad.addColorStop(0.35, "#5c3b24");
+      pipeGrad.addColorStop(0.65, "#3a2417");
+      pipeGrad.addColorStop(1, "#140d09");
+      ctx.fillStyle = pipeGrad;
+      ctx.fillRect(pipeX - 5, SURFACE_H, 10, totalH);
+
+      for (let fy = SURFACE_H + 54; fy < maxWorldY; fy += 116) {
+        ctx.fillStyle = "#2b1d14";
+        ctx.fillRect(pipeX - 8, fy, 16, 8);
+        ctx.fillStyle = "rgba(218, 168, 92, 0.35)";
+        ctx.fillRect(pipeX - 7, fy + 1, 14, 1.5);
+      }
+
+      // Soft depth shadow leaning away from steel foundation piers
+      const edgeGrad = ctx.createLinearGradient(mx, 0, mx + mw, 0);
+      if (mx === 0) {
+        edgeGrad.addColorStop(0, "rgba(0,0,0,0.45)");
+        edgeGrad.addColorStop(0.65, "rgba(0,0,0,0)");
+        edgeGrad.addColorStop(1, "rgba(0,0,0,0.68)");
+      } else {
+        edgeGrad.addColorStop(0, "rgba(0,0,0,0.68)");
+        edgeGrad.addColorStop(0.35, "rgba(0,0,0,0)");
+        edgeGrad.addColorStop(1, "rgba(0,0,0,0.45)");
+      }
+      ctx.fillStyle = edgeGrad;
+      ctx.fillRect(mx, SURFACE_H, mw, totalH);
+      ctx.restore();
+    };
+    drawRockMargin(0, SHAFT_X - 10, 0);
+    drawRockMargin(ROOM_X + ROOM_W + 12, WORLD_W - (ROOM_X + ROOM_W + 12), 19);
+
+    // 3. Seamless dark riveted gunmetal elevator shaft (strict zero-seam vertical tiling!)
     const shaftImg = this.rooms.shaft;
     if (shaftImg) {
-      for (let i = 0; i < UNDERGROUND_FLOORS.length; i += 1) {
-        const y = SURFACE_H + i * FLOOR_STRIDE;
-        if (y > maxWorldY) break;
-        ctx.drawImage(shaftImg, SHAFT_X, y, SHAFT_W, FLOOR_STRIDE);
-        // Dark interior recessed shaft edge shading so elevator feels physically deep inside steel well
-        const edgeSh = ctx.createLinearGradient(SHAFT_X, 0, SHAFT_X + SHAFT_W, 0);
-        edgeSh.addColorStop(0, "rgba(8, 4, 2, 0.55)");
-        edgeSh.addColorStop(0.18, "rgba(0, 0, 0, 0)");
-        edgeSh.addColorStop(0.82, "rgba(0, 0, 0, 0)");
-        edgeSh.addColorStop(1, "rgba(8, 4, 2, 0.55)");
-        ctx.fillStyle = edgeSh;
-        ctx.fillRect(SHAFT_X, y, SHAFT_W, FLOOR_STRIDE);
-
-        ctx.fillStyle = "#221913";
-        ctx.fillRect(SHAFT_X - 4, y - GIRDER_H, SHAFT_W + 8, GIRDER_H);
-        ctx.strokeStyle = "rgba(217, 164, 78, 0.45)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(SHAFT_X - 3, y - GIRDER_H + 1, SHAFT_W + 6, GIRDER_H - 2);
-        ctx.fillStyle = "#e8bc68";
-        ctx.font = "600 10px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(`B${i + 1}`, SHAFT_X + SHAFT_W / 2, y - GIRDER_H / 2 + 0.5);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(SHAFT_X, SURFACE_H, SHAFT_W, maxWorldY - SURFACE_H);
+      ctx.clip();
+      const tileH = Math.round(SHAFT_W * (shaftImg.height / Math.max(1, shaftImg.width))); // ~380px native aspect!
+      for (let ty = SURFACE_H; ty < maxWorldY + tileH; ty += tileH) {
+        ctx.drawImage(shaftImg, SHAFT_X, ty, SHAFT_W, tileH);
       }
+
+      // Deep recessed shaft edge AO vignette so brass elevator floats in genuine architectural depth
+      const edgeSh = ctx.createLinearGradient(SHAFT_X, 0, SHAFT_X + SHAFT_W, 0);
+      edgeSh.addColorStop(0, "rgba(5, 3, 2, 0.72)");
+      edgeSh.addColorStop(0.14, "rgba(5, 3, 2, 0.16)");
+      edgeSh.addColorStop(0.5, "rgba(0, 0, 0, 0)");
+      edgeSh.addColorStop(0.86, "rgba(5, 3, 2, 0.16)");
+      edgeSh.addColorStop(1, "rgba(5, 3, 2, 0.72)");
+      ctx.fillStyle = edgeSh;
+      ctx.fillRect(SHAFT_X, SURFACE_H, SHAFT_W, maxWorldY - SURFACE_H);
+
+      // Twin vertical brushed-steel elevator guide rails with bolted wall clamps
+      for (const railX of [SHAFT_X + 10, SHAFT_X + SHAFT_W - 14]) {
+        const rg = ctx.createLinearGradient(railX, 0, railX + 4, 0);
+        rg.addColorStop(0, "#1c1c1e");
+        rg.addColorStop(0.45, "#6b6e75");
+        rg.addColorStop(0.8, "#35373c");
+        rg.addColorStop(1, "#121214");
+        ctx.fillStyle = rg;
+        ctx.fillRect(railX, SURFACE_H, 4, maxWorldY - SURFACE_H);
+
+        // Periodic rail-clamp anchor shoes
+        for (let by = SURFACE_H + 36; by < maxWorldY; by += 76) {
+          ctx.fillStyle = "#2b2826";
+          ctx.fillRect(railX - 2, by, 8, 10);
+          ctx.fillStyle = "rgba(214, 174, 106, 0.55)";
+          ctx.fillRect(railX, by + 3, 4, 2);
+        }
+      }
+      ctx.restore();
     } else {
-      ctx.fillStyle = "#1a1410";
+      ctx.fillStyle = "#161412";
       ctx.fillRect(SHAFT_X, SURFACE_H, SHAFT_W, maxWorldY - SURFACE_H);
     }
 
-    ctx.fillStyle = "#251c16";
-    ctx.fillRect(SHAFT_X + SHAFT_W, SURFACE_H, ROOM_X - (SHAFT_X + SHAFT_W), maxWorldY - SURFACE_H);
-    ctx.fillRect(ROOM_X + ROOM_W, SURFACE_H, 12, maxWorldY - SURFACE_H);
+    // 4. Heavy riveted steel structural bulkhead piers (left of shaft, between shaft & rooms, right of rooms)
+    const drawSteelPier = (px: number, pw: number) => {
+      const pg = ctx.createLinearGradient(px, 0, px + pw, 0);
+      pg.addColorStop(0, "#110d0b");
+      pg.addColorStop(0.25, "#332a24");
+      pg.addColorStop(0.55, "#42372f");
+      pg.addColorStop(0.85, "#231c18");
+      pg.addColorStop(1, "#0d0a08");
+      ctx.fillStyle = pg;
+      ctx.fillRect(px, SURFACE_H, pw, maxWorldY - SURFACE_H);
+
+      // Subtle steel plate joints & brass bolts
+      for (let py = SURFACE_H + 28; py < maxWorldY; py += 58) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+        ctx.fillRect(px + 1, py, pw - 2, 1.5);
+        ctx.fillStyle = "rgba(218, 175, 104, 0.36)";
+        ctx.beginPath();
+        ctx.arc(px + pw / 2, py + 12, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    drawSteelPier(SHAFT_X - 10, 10);
+    drawSteelPier(SHAFT_X + SHAFT_W, ROOM_X - (SHAFT_X + SHAFT_W));
+    drawSteelPier(ROOM_X + ROOM_W, 12);
+
+    // 5. 3D beveled iron shaft-landing lintels + recessed bronze floor medallions with active arrival LED
+    for (let i = 0; i < UNDERGROUND_FLOORS.length; i += 1) {
+      const id = UNDERGROUND_FLOORS[i];
+      const y = SURFACE_H + i * FLOOR_STRIDE;
+      if (y > maxWorldY) break;
+      const isArrived = Math.abs(this.elevatorY - FLOOR_RECTS[id].elevatorY) < 28;
+
+      // Cast drop shadow below shaft lintel
+      const lintelSh = ctx.createLinearGradient(0, y, 0, y + 14);
+      lintelSh.addColorStop(0, "rgba(0, 0, 0, 0.65)");
+      lintelSh.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = lintelSh;
+      ctx.fillRect(SHAFT_X, y, SHAFT_W, 14);
+
+      // 3D beveled cast-iron landing beam (continuous with room girder!)
+      const lg = ctx.createLinearGradient(0, y - GIRDER_H, 0, y);
+      lg.addColorStop(0, "#4c4138");
+      lg.addColorStop(0.18, "#2d2520");
+      lg.addColorStop(0.82, "#1c1613");
+      lg.addColorStop(1, "#0d0a08");
+      ctx.fillStyle = lg;
+      ctx.fillRect(SHAFT_X, y - GIRDER_H, SHAFT_W, GIRDER_H);
+
+      // Crisp metallic top specular bevel
+      ctx.fillStyle = "rgba(232, 198, 138, 0.28)";
+      ctx.fillRect(SHAFT_X, y - GIRDER_H, SHAFT_W, 1.5);
+
+      // Recessed die-cast bronze floor medallion plate centered on landing beam
+      const mw = 56;
+      const mh = 15;
+      const mx = SHAFT_X + (SHAFT_W - mw) / 2;
+      const my = y - GIRDER_H + 1.5;
+      const mg = ctx.createLinearGradient(0, my, 0, my + mh);
+      mg.addColorStop(0, "#3a2a1c");
+      mg.addColorStop(1, "#1e150e");
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.roundRect(mx, my, mw, mh, 3);
+      ctx.fill();
+      ctx.strokeStyle = isArrived ? "rgba(247, 212, 128, 0.85)" : "rgba(198, 152, 82, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Active elevator arrival indicator LED on medallion left
+      ctx.fillStyle = isArrived ? "#5ef2a0" : "rgba(214, 168, 92, 0.28)";
+      ctx.beginPath();
+      ctx.arc(mx + 9, my + mh / 2, isArrived ? 2.6 : 2.0, 0, Math.PI * 2);
+      ctx.fill();
+      if (isArrived) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const ledGlow = ctx.createRadialGradient(mx + 9, my + mh / 2, 1, mx + 9, my + mh / 2, 10);
+        ledGlow.addColorStop(0, "rgba(94, 242, 160, 0.65)");
+        ledGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = ledGlow;
+        ctx.beginPath();
+        ctx.arc(mx + 9, my + mh / 2, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.fillStyle = isArrived ? "#fff0c4" : "#d9b472";
+      ctx.font = "600 10px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`B${i + 1}`, mx + mw / 2 + 4, my + mh / 2 + 0.5);
+    }
+
+    // 6. Top hoist pulley assembly housing at shaft head (SURFACE_H) with spinning spoked brass sheaves
+    const pulleyY = SURFACE_H + 10;
+    const cx = SHAFT_X + SHAFT_W / 2;
+    const angle = (this.elevatorY - SURFACE_H) * 0.045;
+    ctx.save();
+    ctx.fillStyle = "#1c1714";
+    ctx.fillRect(cx - 34, SURFACE_H - 2, 68, 16);
+    ctx.strokeStyle = "rgba(217, 164, 78, 0.45)";
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(cx - 34, SURFACE_H - 2, 68, 16);
+    for (const sx of [cx - 14, cx + 14]) {
+      ctx.save();
+      ctx.translate(sx, pulleyY);
+      ctx.rotate(angle);
+      ctx.fillStyle = "#3a2a1b";
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#d9a955";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(236, 198, 128, 0.7)";
+      ctx.lineWidth = 1.2;
+      for (let k = 0; k < 4; k += 1) {
+        const a = (k * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * -7.5, Math.sin(a) * -7.5);
+        ctx.lineTo(Math.cos(a) * 7.5, Math.sin(a) * 7.5);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#f2cf84";
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   private drawSurfaceCanopy(ctx: CanvasRenderingContext2D): void {
@@ -915,28 +1366,62 @@ export class BunkerCanvas {
     }
   }
 
+  private resolveRoomImage(id: UndergroundFloorId, baseTheme: "b1" | "b2" | "b3" | "deep", level: number): HTMLImageElement | undefined {
+    const tier = getFloorVisualTier(id, level);
+    if (tier === 3) {
+      const k3 = `${baseTheme}_t3` as RoomKey;
+      if (this.rooms[k3]) return this.rooms[k3];
+    }
+    if (tier >= 2) {
+      const k2 = `${baseTheme}_t2` as RoomKey;
+      if (this.rooms[k2]) return this.rooms[k2];
+    }
+    return this.rooms[baseTheme] ?? this.rooms.b1;
+  }
+
   private drawModularFloor(ctx: CanvasRenderingContext2D, id: UndergroundFloorId, r: FloorRect): void {
     const floor = this.getFloor(id);
     const unlocked = floor ? floor.unlocked : id === "b1" || id === "b2";
     const level = floor?.level ?? 1;
-    const theme: RoomKey = floor?.roomTheme ?? (id === "b1" ? "b1" : id === "b2" ? "b2" : id === "b3" ? "b3" : "deep");
+    const baseTheme: "b1" | "b2" | "b3" | "deep" =
+      floor?.roomTheme ?? (id === "b1" ? "b1" : id === "b2" ? "b2" : id === "b3" ? "b3" : "deep");
+    const visualTier = getFloorVisualTier(id, level);
 
-    // 1. Structural riveted steel ceiling girder separating each stratum
+    // 1. 3D beveled riveted structural steel I-beam girder separating each stratum
     const girder = ctx.createLinearGradient(0, r.y - GIRDER_H, 0, r.y);
-    girder.addColorStop(0, "#3a2d24");
-    girder.addColorStop(0.5, "#231a14");
-    girder.addColorStop(1, "#16100c");
+    girder.addColorStop(0, "#504237");
+    girder.addColorStop(0.16, "#32271f");
+    girder.addColorStop(0.55, "#231b15");
+    girder.addColorStop(0.88, "#16100c");
+    girder.addColorStop(1, "#0b0806");
     ctx.fillStyle = girder;
-    ctx.fillRect(ROOM_X - 8, r.y - GIRDER_H, ROOM_W + 16, GIRDER_H);
-    ctx.fillStyle = "rgba(217, 164, 78, 0.28)";
-    for (let rx = ROOM_X + 18; rx < ROOM_X + ROOM_W; rx += 56) {
+    ctx.fillRect(ROOM_X - 12, r.y - GIRDER_H, ROOM_W + 24, GIRDER_H);
+
+    // Top flange brushed-brass/steel specular lip + recessed center web groove
+    ctx.fillStyle = visualTier === 3 ? "rgba(247, 212, 128, 0.36)" : "rgba(224, 186, 128, 0.24)";
+    ctx.fillRect(ROOM_X - 12, r.y - GIRDER_H, ROOM_W + 24, 1.5);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+    ctx.fillRect(ROOM_X, r.y - GIRDER_H + 5, ROOM_W, 1.5);
+    ctx.fillRect(ROOM_X, r.y - 4.5, ROOM_W, 1.5);
+
+    // 3D shaded brass rivets with tiny underside cast shadow & top highlight dot
+    for (let rx = ROOM_X + 20; rx < ROOM_X + ROOM_W - 8; rx += 54) {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+      ctx.beginPath();
+      ctx.arc(rx, r.y - GIRDER_H / 2 + 1.2, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = visualTier === 3 ? "#cfa04d" : "#8e704a";
       ctx.beginPath();
       ctx.arc(rx, r.y - GIRDER_H / 2, 2.2, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = "rgba(255, 236, 192, 0.65)";
+      ctx.beginPath();
+      ctx.arc(rx - 0.6, r.y - GIRDER_H / 2 - 0.7, 0.85, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // 2. Native UE5 Lumen Pre-Lit Furnished Room Bay (ZERO floating furniture, ZERO distortion!)
-    const roomImg = this.rooms[theme] ?? this.rooms.b1;
+    // 2. Native UE5 Lumen Multi-Tier Furnished Room Bay (T1 Lv.1-4 -> T2 Lv.5-9 -> T3 Lv.10+)
+    const roomImg = this.resolveRoomImage(id, baseTheme, level);
     if (roomImg) {
       ctx.drawImage(roomImg, r.x, r.y, r.w, r.h);
     }
@@ -947,13 +1432,38 @@ export class BunkerCanvas {
       ctx.fillRect(r.x, r.y, r.w, r.h);
     }
 
+    // 2b. Physical architectural 4-sided Ambient Occlusion inset shadow so room sits recessed inside bunker walls!
+    const topAo = ctx.createLinearGradient(0, r.y, 0, r.y + 18);
+    topAo.addColorStop(0, "rgba(0, 0, 0, 0.56)");
+    topAo.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = topAo;
+    ctx.fillRect(r.x, r.y, r.w, 18);
+
+    const sideAoL = ctx.createLinearGradient(r.x, 0, r.x + 22, 0);
+    sideAoL.addColorStop(0, "rgba(0, 0, 0, 0.48)");
+    sideAoL.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = sideAoL;
+    ctx.fillRect(r.x, r.y, 22, r.h);
+
+    const sideAoR = ctx.createLinearGradient(r.x + r.w - 22, 0, r.x + r.w, 0);
+    sideAoR.addColorStop(0, "rgba(0, 0, 0, 0)");
+    sideAoR.addColorStop(1, "rgba(0, 0, 0, 0.48)");
+    ctx.fillStyle = sideAoR;
+    ctx.fillRect(r.x + r.w - 22, r.y, 22, r.h);
+
+    const botAo = ctx.createLinearGradient(0, r.y + r.h - 12, 0, r.y + r.h);
+    botAo.addColorStop(0, "rgba(0, 0, 0, 0)");
+    botAo.addColorStop(1, "rgba(0, 0, 0, 0.36)");
+    ctx.fillStyle = botAo;
+    ctx.fillRect(r.x, r.y + r.h - 12, r.w, 12);
+
     if (!unlocked && floor) {
       this.drawLockedBulkhead(ctx, r, floor);
       return;
     }
 
-    // 3. Floor-native pure-light kinetic VFX & Lv.1 -> Lv.10 prestige radiance (pure additive light, ZERO stickers!)
-    this.drawFloorKineticLighting(ctx, id, r, level, floor?.equippedChipIds.length ?? 0);
+    // 3. Tier-aware volumetric god-rays, kinetic VFX & prestige architectural lighting
+    this.drawFloorKineticLighting(ctx, id, r, level, visualTier, floor?.equippedChipIds.length ?? 0);
 
     // 4. Independent Living 3A Horse Crew patrolling this floor (true silhouette shadows + room-mood multiply lighting!)
     for (const res of this.residents.list) {
@@ -968,7 +1478,7 @@ export class BunkerCanvas {
     }
 
     // 6. Floor HUD plaque & selection frame
-    this.drawFloorPlaque(ctx, r, floor);
+    this.drawFloorPlaque(ctx, r, floor, visualTier);
   }
 
   private drawFloorKineticLighting(
@@ -976,100 +1486,207 @@ export class BunkerCanvas {
     id: UndergroundFloorId,
     r: FloorRect,
     level: number,
+    visualTier: VisualTier,
     chipCount: number,
   ): void {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
 
-    // Level-driven volumetric lamp cones (brightens visibly from Lv.3 -> Lv.10)
-    if (level >= 3) {
-      const coneAlpha = level >= 8 ? 0.14 : level >= 5 ? 0.10 : 0.06;
-      const lamps = id === "b1" ? [0.265, 0.50, 0.70, 0.90] : [0.20, 0.45, 0.72, 0.90];
-      for (const pctX of lamps) {
-        const lx = r.x + r.w * pctX;
-        const g = ctx.createRadialGradient(lx, r.y + 52, 8, lx, r.y + 180, 175);
-        g.addColorStop(0, `rgba(255, 218, 146, ${coneAlpha})`);
-        g.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(lx, r.y + 140, 175, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
+    // A. Swaying volumetric ceiling god-ray cones (subtle warm/cyan depth haze across every room!)
+    const lampXs =
+      id === "b1"
+        ? [0.27, 0.50, 0.70, 0.89]
+        : id === "b2" || id === "b5" || id === "b8"
+          ? [0.28, 0.54, 0.85]
+          : id === "b3" || id === "b6" || id === "b10"
+            ? [0.25, 0.53, 0.84]
+            : [0.42, 0.76];
+    const baseConeAlpha = visualTier === 3 ? 0.085 : visualTier === 2 ? 0.068 : 0.048 + Math.min(0.03, level * 0.005);
+    const isCool = id === "b2" || id === "b5" || id === "b8";
+    lampXs.forEach((pctX, idx) => {
+      const lx = r.x + r.w * pctX;
+      const sway = Math.sin(this.tick * (0.75 + idx * 0.14) + r.y * 0.01) * 14;
+      const topW = 28;
+      const botW = 112 + visualTier * 16;
+      const coneH = r.h * 0.74;
+      const cg = ctx.createLinearGradient(lx, r.y + 18, lx + sway, r.y + 18 + coneH);
+      cg.addColorStop(
+        0,
+        isCool ? `rgba(128, 238, 255, ${baseConeAlpha})` : `rgba(255, 218, 146, ${baseConeAlpha})`,
+      );
+      cg.addColorStop(
+        0.55,
+        isCool ? `rgba(92, 216, 255, ${baseConeAlpha * 0.35})` : `rgba(255, 198, 114, ${baseConeAlpha * 0.35})`,
+      );
+      cg.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.moveTo(lx - topW / 2, r.y + 14);
+      ctx.lineTo(lx + topW / 2, r.y + 14);
+      ctx.lineTo(lx + sway + botW / 2, r.y + 14 + coneH);
+      ctx.lineTo(lx + sway - botW / 2, r.y + 14 + coneH);
+      ctx.closePath();
+      ctx.fill();
+    });
 
     if (id === "b1") {
-      // Live CRT green terminal screen pulse on Bays 2, 3, 4
+      // Live CRT / dual-monitor / holographic console screen pulse + animated scanline sweep
       [0.495, 0.690, 0.885].forEach((pctX, idx) => {
         const cx = r.x + r.w * pctX;
         const cy = r.y + r.h * 0.51;
         const glow = 0.12 + 0.07 * Math.sin(this.tick * (3.1 + idx * 0.7) + idx);
-        const sg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 52);
-        sg.addColorStop(0, `rgba(98, 255, 178, ${glow})`);
+        const sg = ctx.createRadialGradient(cx, cy, 4, cx, cy, visualTier === 3 ? 72 : 54);
+        sg.addColorStop(
+          0,
+          visualTier >= 2 ? `rgba(92, 238, 255, ${glow * 1.15})` : `rgba(98, 255, 178, ${glow})`,
+        );
         sg.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = sg;
         ctx.beginPath();
-        ctx.arc(cx, cy, 52, 0, Math.PI * 2);
+        ctx.arc(cx, cy, visualTier === 3 ? 72 : 54, 0, Math.PI * 2);
         ctx.fill();
+
+        // Sweeping horizontal CRT/hologram scanline bar
+        const scanPhase = (this.tick * 0.65 + idx * 0.33) % 1;
+        const scanY = cy - 22 + scanPhase * 42;
+        ctx.fillStyle = visualTier >= 2 ? "rgba(140, 245, 255, 0.22)" : "rgba(130, 255, 195, 0.22)";
+        ctx.fillRect(cx - 28, scanY, 56, 2);
       });
 
       // Cow Boss interactive click golden burst halo
       if (this.tick < this.bossFlashUntil) {
         const bx = r.x + r.w * 0.27;
         const by = r.y + r.h * 0.52;
-        const bg = ctx.createRadialGradient(bx, by, 10, bx, by, 105);
-        bg.addColorStop(0, "rgba(255, 224, 120, 0.34)");
+        const bg = ctx.createRadialGradient(bx, by, 10, bx, by, 112);
+        bg.addColorStop(0, "rgba(255, 224, 120, 0.38)");
         bg.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = bg;
         ctx.beginPath();
-        ctx.arc(bx, by, 105, 0, Math.PI * 2);
+        ctx.arc(bx, by, 112, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (id === "b2" || id === "b5" || id === "b8") {
       // Real Token-synced blinking GPU rack LED matrices
       const rate = Math.min(14, 4 + Math.log10(Math.max(1000, this.totalTokens)) * 0.8 + level * 0.5);
       const ledStep = Math.floor(this.tick * rate);
-      const rackXs = [0.215, 0.295, 0.405, 0.485, 0.565];
+      const rackXs = visualTier === 3 ? [0.22, 0.31, 0.76, 0.85] : [0.215, 0.295, 0.405, 0.485, 0.565];
       rackXs.forEach((pctX, i) => {
         const rx = r.x + r.w * pctX;
         for (let row = 0; row < 6; row += 1) {
           if (((ledStep + i * 3 + row * 5) % 4) < 2) {
-            ctx.fillStyle = (row + i) % 2 === 0 ? "rgba(88, 240, 255, 0.72)" : "rgba(255, 206, 98, 0.72)";
+            ctx.fillStyle = (row + i) % 2 === 0 ? "rgba(88, 240, 255, 0.74)" : "rgba(255, 206, 98, 0.72)";
             ctx.fillRect(rx - 14 + (row % 3) * 11, r.y + 158 + row * 28, 6, 3);
           }
         }
       });
 
-      // Pulsing liquid-cooling reactor tank glow
-      for (const pctX of [0.825, 0.882]) {
-        const tx = r.x + r.w * pctX;
-        const ty = r.y + r.h * 0.59;
-        const pulse = 0.14 + 0.08 * Math.sin(this.tick * 2.8 + pctX * 10);
-        const tg = ctx.createRadialGradient(tx, ty, 6, tx, ty, 78);
-        tg.addColorStop(0, id === "b8" ? `rgba(110, 255, 224, ${pulse})` : `rgba(82, 234, 255, ${pulse})`);
-        tg.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = tg;
+      if (visualTier === 3) {
+        // Tier-3 Quantum Tensor Gyroscope Core: rotating plasma rings & breathing core singularity!
+        const cx = r.x + r.w * 0.525;
+        const cy = r.y + r.h * 0.52;
+        const p = 0.20 + 0.10 * Math.sin(this.tick * 3.4);
+        const cg = ctx.createRadialGradient(cx, cy, 8, cx, cy, 118);
+        cg.addColorStop(0, `rgba(128, 245, 255, ${p})`);
+        cg.addColorStop(0.55, `rgba(255, 214, 128, ${p * 0.42})`);
+        cg.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = cg;
         ctx.beginPath();
-        ctx.arc(tx, ty, 78, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 118, 0, Math.PI * 2);
         ctx.fill();
+
+        for (let ring = 0; ring < 2; ring += 1) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(this.tick * (ring === 0 ? 1.15 : -0.85) + ring * 1.1);
+          ctx.strokeStyle = ring === 0 ? "rgba(120, 242, 255, 0.42)" : "rgba(255, 216, 126, 0.36)";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 68 - ring * 14, 24 + ring * 10, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else {
+        // Pulsing liquid-cooling reactor tank glow (T1/T2)
+        for (const pctX of [0.818, 0.892]) {
+          const tx = r.x + r.w * pctX;
+          const ty = r.y + r.h * 0.57;
+          const pulse = 0.15 + 0.09 * Math.sin(this.tick * 2.8 + pctX * 10);
+          const tg = ctx.createRadialGradient(tx, ty, 6, tx, ty, 84);
+          tg.addColorStop(0, id === "b8" ? `rgba(110, 255, 224, ${pulse})` : `rgba(82, 234, 255, ${pulse})`);
+          tg.addColorStop(1, "rgba(0, 0, 0, 0)");
+          ctx.fillStyle = tg;
+          ctx.beginPath();
+          ctx.arc(tx, ty, 84, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     } else if (id === "b3" || id === "b6" || id === "b10") {
-      // Shimmering glass capsule gacha globe glow
-      const gx = r.x + r.w * 0.25;
-      const gy = r.y + r.h * 0.52;
-      const gp = 0.14 + 0.08 * Math.sin(this.tick * 3.0);
-      const gg = ctx.createRadialGradient(gx, gy, 5, gx, gy, 62);
-      gg.addColorStop(0, `rgba(255, 220, 150, ${gp})`);
+      // Shimmering glass capsule gacha globe(s) + orbiting prismatic rainbow-gold sparkles!
+      const gx = r.x + r.w * (visualTier === 2 ? 0.255 : 0.245);
+      const gy = r.y + r.h * 0.50;
+      const gp = 0.16 + 0.08 * Math.sin(this.tick * 3.0);
+      const gg = ctx.createRadialGradient(gx, gy, 5, gx, gy, 72);
+      gg.addColorStop(0, `rgba(255, 222, 152, ${gp})`);
       gg.addColorStop(1, "rgba(0, 0, 0, 0)");
       ctx.fillStyle = gg;
       ctx.beginPath();
-      ctx.arc(gx, gy, 62, 0, Math.PI * 2);
+      ctx.arc(gx, gy, 72, 0, Math.PI * 2);
       ctx.fill();
+
+      for (let k = 0; k < 4; k += 1) {
+        const a = this.tick * 1.45 + (k * Math.PI) / 2;
+        const sx = gx + Math.cos(a) * 34;
+        const sy = gy + Math.sin(a * 1.3) * 24;
+        const twinkle = 0.4 + 0.5 * Math.abs(Math.sin(this.tick * 3.8 + k * 1.7));
+        ctx.fillStyle = k % 2 === 0 ? `rgba(255, 232, 156, ${twinkle})` : `rgba(128, 240, 255, ${twinkle})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else {
-      // Glowing deep bedrock crystal vein radiance (gold / amethyst / solar-magma)
+      // Deep refinery / Dyson crystal core lighting
+      if (visualTier === 2) {
+        // Tier-2 Laser Refinery pulsing plasma beam shimmer
+        const beamPulse = 0.22 + 0.14 * Math.sin(this.tick * 14);
+        const bx0 = r.x + r.w * 0.46;
+        const bx1 = r.x + r.w * 0.72;
+        const by = r.y + r.h * 0.56;
+        ctx.strokeStyle = `rgba(255, 226, 130, ${beamPulse})`;
+        ctx.lineWidth = 8 + Math.sin(this.tick * 18) * 2;
+        ctx.beginPath();
+        ctx.moveTo(bx0, by);
+        ctx.lineTo(bx1, by);
+        ctx.stroke();
+      } else if (visualTier === 3) {
+        // Tier-3 Dyson Crystal Core rotating golden energy rings
+        const cx = r.x + r.w * 0.405;
+        const cy = r.y + r.h * 0.47;
+        const dp = 0.22 + 0.10 * Math.sin(this.tick * 2.9);
+        const dg = ctx.createRadialGradient(cx, cy, 8, cx, cy, 128);
+        dg.addColorStop(0, `rgba(255, 224, 122, ${dp})`);
+        dg.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 128, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(this.tick * 0.75);
+        ctx.strokeStyle = "rgba(255, 226, 134, 0.36)";
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([18, 12]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 74, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Glowing crystal vein radiance (gold / amethyst / solar-magma)
       const clusters: Array<[number, number, number]> = [
-        [0.705, 0.42, 74],
-        [0.735, 0.71, 66],
-        [0.825, 0.65, 78],
+        [0.72, 0.44, 76],
+        [0.75, 0.70, 68],
+        [0.84, 0.64, 80],
       ];
       clusters.forEach(([px, py, rad], idx) => {
         const cx = r.x + r.w * px;
@@ -1090,12 +1707,15 @@ export class BunkerCanvas {
 
     ctx.restore();
 
-    // High-level prestige architectural conduits (Lv.6 cyan-gold, Lv.9+ golden overdrive)
-    if (level >= 6) {
-      const pulse = 0.50 + 0.25 * Math.sin(this.tick * 3.2 + r.y * 0.01);
-      ctx.fillStyle = level >= 9 ? `rgba(255, 214, 102, ${pulse * 0.85})` : `rgba(92, 230, 255, ${pulse * 0.70})`;
-      ctx.fillRect(r.x + 12, r.y + 2, r.w - 24, 2.5);
-      ctx.fillRect(r.x + 12, r.y + r.h - 3.5, r.w - 24, 2.5);
+    // High-level prestige architectural conduits (T2 cyan-gold shimmer, T3 imperial gold overdrive)
+    if (visualTier >= 2 || level >= 6) {
+      const pulse = 0.45 + 0.25 * Math.sin(this.tick * 3.0 + r.y * 0.01);
+      ctx.fillStyle =
+        visualTier === 3 || level >= 9
+          ? `rgba(255, 214, 102, ${pulse * 0.75})`
+          : `rgba(92, 230, 255, ${pulse * 0.58})`;
+      ctx.fillRect(r.x + 14, r.y + 1.5, r.w - 28, 2);
+      ctx.fillRect(r.x + 14, r.y + r.h - 3, r.w - 28, 2);
     }
 
     // Active chip indicator dots on upper girder when floor boost chips are slotted
@@ -1176,45 +1796,86 @@ export class BunkerCanvas {
     ctx.fillText(`点击开挖 ${floor.discountedUnlockCost} 积分  基础产出 +${floor.yieldPerLevel}/时`, px + 56, py + 48);
   }
 
-  private drawFloorPlaque(ctx: CanvasRenderingContext2D, r: FloorRect, floor?: BunkerFloorState): void {
+  private drawFloorPlaque(
+    ctx: CanvasRenderingContext2D,
+    r: FloorRect,
+    floor: BunkerFloorState | undefined,
+    visualTier: VisualTier,
+  ): void {
     if (!floor) return;
     const isSelected = this.selectedFloor === floor.id;
     const isHovered = this.hoveredFloor === floor.id;
 
     if (isSelected || isHovered) {
-      ctx.strokeStyle = isSelected ? "#f5ce7d" : "rgba(245, 206, 125, 0.5)";
-      ctx.lineWidth = isSelected ? 2.8 : 1.6;
+      ctx.strokeStyle = isSelected ? "#f5ce7d" : "rgba(245, 206, 125, 0.52)";
+      ctx.lineWidth = isSelected ? 2.6 : 1.5;
       ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
     }
 
     const t = this.getTransform();
     const viewLeftX = -t.offsetX / t.scale;
-    const badgeX = Math.max(r.x + 12, Math.min(r.x + r.w - 220, viewLeftX + 10));
+    const badgeX = Math.max(r.x + 12, Math.min(r.x + r.w - 260, viewLeftX + 10));
 
+    // Brushed bronze left badge + distinct visual evolution tier pill (T1 / T2 / T3)
+    const tierTag = getVisualTierLabel(visualTier);
     const badge = `${floor.code} Lv.${floor.level} ${floor.tierName}`;
     ctx.font = "600 13px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
-    const bw = ctx.measureText(badge).width + 22;
-    ctx.fillStyle = "rgba(24, 17, 12, 0.86)";
+    const textW = ctx.measureText(badge).width;
+    ctx.font = "600 10.5px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+    const pillW = ctx.measureText(tierTag).width + 12;
+    const bw = textW + pillW + 28;
+
+    const bgGrad = ctx.createLinearGradient(0, r.y + 10, 0, r.y + 36);
+    bgGrad.addColorStop(0, "rgba(36, 25, 17, 0.90)");
+    bgGrad.addColorStop(1, "rgba(20, 14, 10, 0.92)");
+    ctx.fillStyle = bgGrad;
     ctx.beginPath();
     ctx.roundRect(badgeX, r.y + 10, bw, 26, 6);
     ctx.fill();
-    ctx.strokeStyle = isSelected ? "#f5ce7d" : "rgba(217, 164, 78, 0.65)";
+    ctx.strokeStyle = isSelected ? "#f5ce7d" : visualTier === 3 ? "rgba(255, 212, 114, 0.78)" : "rgba(217, 164, 78, 0.62)";
     ctx.lineWidth = 1.2;
     ctx.stroke();
+
+    ctx.font = "600 13px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
     ctx.fillStyle = "#faecd0";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(badge, badgeX + 11, r.y + 23.5);
+    ctx.fillText(badge, badgeX + 10, r.y + 23.5);
 
+    const pillX = badgeX + 16 + textW;
+    ctx.fillStyle =
+      visualTier === 3
+        ? "rgba(245, 194, 78, 0.26)"
+        : visualTier === 2
+          ? "rgba(92, 230, 255, 0.20)"
+          : "rgba(217, 164, 78, 0.14)";
+    ctx.beginPath();
+    ctx.roundRect(pillX, r.y + 14.5, pillW, 17, 4);
+    ctx.fill();
+    ctx.strokeStyle =
+      visualTier === 3
+        ? "rgba(255, 218, 128, 0.72)"
+        : visualTier === 2
+          ? "rgba(92, 230, 255, 0.65)"
+          : "rgba(217, 164, 78, 0.42)";
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.font = "600 10.5px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+    ctx.fillStyle = visualTier === 3 ? "#ffe596" : visualTier === 2 ? "#8ef0ff" : "#dfc08c";
+    ctx.textAlign = "center";
+    ctx.fillText(tierTag, pillX + pillW / 2, r.y + 23.5);
+
+    // Right status plaque
+    ctx.font = "600 13px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
     const status = floor.nextUpgradeCost !== null
       ? `产出 +${floor.effectiveYield}/时  升级 ${floor.nextUpgradeCost}`
       : `产出 +${floor.effectiveYield}/时  满级 Lv.${floor.maxLevel}`;
-    const sw = ctx.measureText(status).width + 20;
-    ctx.fillStyle = "rgba(24, 17, 12, 0.84)";
+    const sw = ctx.measureText(status).width + 22;
+    ctx.fillStyle = bgGrad;
     ctx.beginPath();
     ctx.roundRect(r.x + r.w - sw - 14, r.y + 10, sw, 26, 6);
     ctx.fill();
-    ctx.strokeStyle = floor.nextUpgradeCost !== null ? "rgba(217, 164, 78, 0.55)" : "rgba(92, 230, 255, 0.7)";
+    ctx.strokeStyle = floor.nextUpgradeCost !== null ? "rgba(217, 164, 78, 0.58)" : "rgba(92, 230, 255, 0.75)";
     ctx.lineWidth = 1.1;
     ctx.stroke();
     ctx.fillStyle = floor.nextUpgradeCost !== null ? "#ffe09a" : "#7eeeff";
@@ -1224,42 +1885,138 @@ export class BunkerCanvas {
 
   private drawIndependentBrassElevator(ctx: CanvasRenderingContext2D): void {
     const cx = SHAFT_X + SHAFT_W / 2;
-    const cageH = 228;
-    const cageW = 132;
-    const cageTop = this.elevatorY - cageH / 2;
+    const drawY = this.elevatorY + this.elevatorBounce;
+    const cageH = 212;
+    const cageW = 122;
+    const cageTop = drawY - cageH / 2;
+    const cageLeft = cx - cageW / 2;
+    const cageRight = cx + cageW / 2;
+    const cageFloorY = cageTop + cageH * 0.942; // exact brass deck bottom of elevator-cage.webp!
+    const leftRailX = SHAFT_X + 12;
+    const rightRailX = SHAFT_X + SHAFT_W - 12;
 
     ctx.save();
-    ctx.strokeStyle = "rgba(214, 180, 122, 0.48)";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(cx - 22, SURFACE_H - 12);
-    ctx.lineTo(cx - 22, cageTop + 14);
-    ctx.moveTo(cx + 22, SURFACE_H - 12);
-    ctx.lineTo(cx + 22, cageTop + 14);
-    ctx.stroke();
 
-    const glow = ctx.createRadialGradient(cx, this.elevatorY, 14, cx, this.elevatorY, 124);
-    glow.addColorStop(0, "rgba(255, 212, 122, 0.30)");
-    glow.addColorStop(1, "rgba(0,0,0,0)");
+    // 1. Three taut braided-steel hoist cables aligned to top brass sheaves
+    const cablePhase = (this.elevatorY * 0.25) % 10;
+    for (const ox of [-11, 0, 11]) {
+      ctx.strokeStyle = ox === 0 ? "rgba(182, 168, 146, 0.62)" : "rgba(146, 134, 118, 0.48)";
+      ctx.lineWidth = ox === 0 ? 2.1 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + ox, SURFACE_H + 10);
+      ctx.lineTo(cx + ox, cageTop + 14);
+      ctx.stroke();
+
+      // Subtle traveling metallic glint along moving hoist wire
+      ctx.strokeStyle = "rgba(255, 224, 164, 0.28)";
+      ctx.setLineDash([4, 12]);
+      ctx.lineDashOffset = -cablePhase;
+      ctx.beginPath();
+      ctx.moveTo(cx + ox, SURFACE_H + 12);
+      ctx.lineTo(cx + ox, cageTop + 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 2. Warm volumetric downward + ambient brass lantern spill onto shaft rails & dark iron walls
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const glow = ctx.createRadialGradient(cx, drawY - 12, 14, cx, drawY + 18, 132);
+    glow.addColorStop(0, "rgba(255, 214, 128, 0.28)");
+    glow.addColorStop(0.55, "rgba(255, 184, 88, 0.10)");
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(cx, this.elevatorY, 124, 0, Math.PI * 2);
+    ctx.arc(cx, drawY + 6, 132, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 3. Soft diffused radial shadow directly under brass cage base (ZERO hard dark rectangle!)
+    const underShadow = ctx.createRadialGradient(cx, cageFloorY + 6, 6, cx, cageFloorY + 14, 58);
+    underShadow.addColorStop(0, "rgba(0, 0, 0, 0.58)");
+    underShadow.addColorStop(0.58, "rgba(0, 0, 0, 0.22)");
+    underShadow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = underShadow;
+    ctx.beginPath();
+    ctx.ellipse(cx, cageFloorY + 10, 56, 18, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Recessed drop shadow behind cage inside steel shaft
-    ctx.fillStyle = "rgba(6, 3, 1, 0.55)";
-    ctx.fillRect(cx - cageW / 2 - 4, cageTop + 8, cageW + 8, cageH + 6);
-
-    if (this.elevatorCageImg) {
-      ctx.drawImage(this.elevatorCageImg, cx - cageW / 2, cageTop, cageW, cageH);
+    // 4. Sleek dark cast-iron rail guide-shoe clamps locking the brass cage to the twin shaft rails
+    for (const shoeY of [cageTop + 56, cageFloorY - 24]) {
+      for (const isLeft of [true, false]) {
+        const bx = isLeft ? leftRailX - 1 : cageRight - 3;
+        const bw = isLeft ? cageLeft - leftRailX + 5 : rightRailX - cageRight + 4;
+        const bg = ctx.createLinearGradient(0, shoeY - 4, 0, shoeY + 4);
+        bg.addColorStop(0, "#433b35");
+        bg.addColorStop(0.5, "#231e1b");
+        bg.addColorStop(1, "#120f0d");
+        ctx.fillStyle = bg;
+        ctx.fillRect(bx, shoeY - 4, bw, 8);
+        ctx.fillStyle = "rgba(218, 178, 108, 0.34)";
+        ctx.fillRect(bx, shoeY - 4, bw, 1);
+      }
     }
+
+    // 5. Recessed dark-iron base skid subtly tucked behind cage floor perspective (no protruding 2D springs!)
+    const chGrad = ctx.createLinearGradient(0, cageFloorY - 5, 0, cageFloorY + 4);
+    chGrad.addColorStop(0, "#3b2c1e");
+    chGrad.addColorStop(0.5, "#201914");
+    chGrad.addColorStop(1, "rgba(14, 10, 8, 0)");
+    ctx.fillStyle = chGrad;
+    ctx.beginPath();
+    ctx.roundRect(cx - cageW * 0.44, cageFloorY - 5, cageW * 0.88, 9, 3);
+    ctx.fill();
+
+    // 6. Native UE5 Pre-Lit Brass Elevator Cage sprite
+    if (this.elevatorCageImg) {
+      ctx.drawImage(this.elevatorCageImg, cageLeft, cageTop, cageW, cageH);
+    }
+
+    // 7. Riding 3A Horse Crew inside the brass cage
     for (const r of this.residents.list) {
       if (r.phase === "riding") {
         ctx.save();
-        ctx.globalAlpha = 0.92;
-        this.residents.drawResident(ctx, { ...r, x: cx, y: cageTop + cageH - 22 }, this.tick);
+        ctx.globalAlpha = 0.94;
+        this.residents.drawResident(ctx, { ...r, x: cx, y: cageFloorY - 8 }, this.tick);
         ctx.restore();
       }
+    }
+    ctx.restore();
+  }
+
+  private drawFloorMorphWaves(ctx: CanvasRenderingContext2D): void {
+    if (this.morphWaves.length === 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const wave of this.morphWaves) {
+      const r = FLOOR_RECTS[wave.floorId];
+      const p = wave.progress;
+      const alpha = Math.max(0, 1 - Math.abs(p - 0.35) * 1.45) * 0.65;
+      if (alpha <= 0.01) continue;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(r.x, r.y, r.w, r.h);
+      ctx.clip();
+
+      const sweepX = r.x - 160 + p * (r.w + 320);
+      const sg = ctx.createLinearGradient(sweepX - 130, 0, sweepX + 130, 0);
+      sg.addColorStop(0, "rgba(0, 0, 0, 0)");
+      sg.addColorStop(0.5, wave.color === "#5ce6ff" ? `rgba(126, 238, 255, ${alpha})` : `rgba(255, 224, 134, ${alpha})`);
+      sg.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(sweepX - 95, r.y);
+      ctx.lineTo(sweepX + 135, r.y);
+      ctx.lineTo(sweepX + 55, r.y + r.h);
+      ctx.lineTo(sweepX - 175, r.y + r.h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = wave.color === "#5ce6ff" ? `rgba(126, 238, 255, ${alpha})` : `rgba(255, 220, 128, ${alpha})`;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+      ctx.restore();
     }
     ctx.restore();
   }
@@ -1325,10 +2082,27 @@ export class BunkerCanvas {
     for (const p of this.particles) {
       const ratio = p.kind === "dust" ? 1 : Math.max(0, p.life / p.maxLife);
       ctx.globalAlpha = p.alpha * ratio;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.kind === "sleep") {
+        ctx.font = `600 ${Math.round(p.r + (1 - ratio) * 4)}px 'PingFang SC', 'Microsoft YaHei UI', sans-serif`;
+        ctx.fillStyle = p.color;
+        ctx.textAlign = "center";
+        ctx.fillText("Z", p.x, p.y);
+      } else if (p.kind === "bubble") {
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.beginPath();
+        ctx.arc(p.x - p.r * 0.3, p.y - p.r * 0.3, p.r * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
@@ -1375,11 +2149,14 @@ export class BunkerCanvas {
   private drawFloaters(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     for (const f of this.floaters) {
-      ctx.globalAlpha = Math.max(0, Math.min(1, f.life / f.maxLife));
-      ctx.font = "600 17px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+      const ratio = Math.max(0, Math.min(1, f.life / f.maxLife));
+      ctx.globalAlpha = f.subtle ? ratio * 0.78 : ratio;
+      ctx.font = f.subtle
+        ? "600 13px 'PingFang SC', 'Microsoft YaHei UI', sans-serif"
+        : "600 17px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
       ctx.textAlign = "center";
       ctx.fillStyle = "#1c120a";
-      ctx.fillText(f.text, f.x + 1.5, f.y + 1.5);
+      ctx.fillText(f.text, f.x + 1.4, f.y + 1.4);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
     }

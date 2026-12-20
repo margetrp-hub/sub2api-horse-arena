@@ -1,5 +1,10 @@
 import "./bunker.css";
-import { BunkerCanvas } from "./BunkerCanvas";
+import {
+  BunkerCanvas,
+  getFloorVisualTier,
+  getNextVisualTierInfo,
+  getVisualTierLabel,
+} from "./BunkerCanvas";
 import { buildStationMilestones, computeOverclock } from "./catalog";
 import { BunkerGatewayClient } from "./gatewayClient";
 import { uiIcon } from "./icons";
@@ -130,6 +135,8 @@ class BunkerGameApp {
   private lastGachaRewards: GachaRewardItem[] = [];
   private toastTimer = 0;
   private tutorialStep = -1;
+  private displayedPoints = -1;
+  private pointsAnimRaf = 0;
   private readonly isEmbedded = new URLSearchParams(window.location.search).get("embed") === "1" || window.self !== window.top;
 
   constructor(private readonly root: HTMLElement) {
@@ -468,6 +475,19 @@ class BunkerGameApp {
       },
       spawnEvent: () => this.canvas.forceSpawnEvent(),
       spawnVip: (vipId?: string, floorId?: UndergroundFloorId) => this.canvas.summonAiVip(vipId, false, floorId),
+      setCamera: (camX: number, camY: number, zoom = 1.0) => this.canvas.setCameraInstant(camX, camY, zoom),
+      previewFloorLevels: (overrides: Record<string, number>) => {
+        if (!this.appData || this.gateway.getCapabilities().live) return;
+        this.appData.bunker.floors = this.appData.bunker.floors.map((f) => {
+          const lv = overrides[f.id];
+          if (lv === undefined) return f;
+          const idx = Math.min(f.tierNames.length - 1, Math.max(0, Math.floor((lv - 1) / 3)));
+          return { ...f, unlocked: true, level: lv, tierName: f.tierNames[idx] ?? f.tierName };
+        });
+        this.syncCanvas();
+        this.updateHud();
+        this.renderInspector();
+      },
     };
   }
 
@@ -549,7 +569,7 @@ class BunkerGameApp {
       const el = this.root.querySelector(sel);
       if (el) el.textContent = val;
     };
-    setText("[data-hud-points]", String(data?.points ?? 0));
+    this.animateHudPoints(data?.points ?? 0);
     setText("[data-hud-unit]", data?.pointsLabel ?? "积分");
     setText("[data-hud-depth]", b?.deepestCode ?? "B1");
     setText("[data-hud-prosperity]", String(b?.prosperity ?? 0));
@@ -602,6 +622,43 @@ class BunkerGameApp {
     });
   }
 
+  private animateHudPoints(target: number): void {
+    const el = this.root.querySelector<HTMLElement>("[data-hud-points]");
+    if (!el) return;
+    if (this.displayedPoints < 0 || this.displayedPoints === target) {
+      this.displayedPoints = target;
+      el.textContent = String(target);
+      return;
+    }
+    const startVal = this.displayedPoints;
+    const delta = target - startVal;
+    const startTime = performance.now();
+    const duration = 380;
+    if (this.pointsAnimRaf) cancelAnimationFrame(this.pointsAnimRaf);
+
+    if (delta > 0) {
+      el.classList.remove("is-popping");
+      void el.offsetWidth;
+      el.classList.add("is-popping");
+    }
+
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const cur = Math.round(startVal + delta * eased);
+      this.displayedPoints = cur;
+      el.textContent = String(cur);
+      if (p < 1) {
+        this.pointsAnimRaf = requestAnimationFrame(tick);
+      } else {
+        this.displayedPoints = target;
+        el.textContent = String(target);
+        this.pointsAnimRaf = 0;
+      }
+    };
+    this.pointsAnimRaf = requestAnimationFrame(tick);
+  }
+
   private renderInspector(): void {
     const el = this.root.querySelector<HTMLElement>("[data-floor-inspector]")!;
     if (!this.selectedFloor || !this.appData) {
@@ -646,19 +703,42 @@ class BunkerGameApp {
           </div>`
         : "";
 
+    const visualTier = getFloorVisualTier(floor.id, floor.level);
+    const nextVisual = floor.unlocked ? getNextVisualTierInfo(floor.id, floor.level) : null;
+    const tierTrackHtml =
+      floor.id !== "surface"
+        ? `<div class="tier-track">
+            <span class="tier-step ${visualTier >= 1 ? "is-reached" : ""}">T1 初创</span>
+            <span class="tier-step ${visualTier >= 2 ? "is-reached" : ""}">T2 进阶</span>
+            <span class="tier-step ${visualTier >= 3 ? "is-reached" : ""}">T3 殿堂</span>
+          </div>`
+        : "";
+
     el.innerHTML = `
       <div class="inspector-head">
         <div>
           <span class="floor-code">${esc(floor.code)} ${floor.unlocked ? `Lv.${floor.level}/${floor.maxLevel}` : "未开挖"}</span>
+          ${floor.unlocked && floor.id !== "surface" ? `<span class="tier-pill is-t${visualTier}">${esc(getVisualTierLabel(visualTier))}</span>` : ""}
           <div class="inspector-title">${esc(floor.name)}</div>
         </div>
         <button type="button" class="close-btn" data-close-inspector aria-label="关闭">${uiIcon("close", 13)}</button>
       </div>
 
+      ${tierTrackHtml}
+
       <div class="kv-line">
         <span>当前形态与产出</span>
         <strong>${esc(floor.tierName)} +${floor.unlocked ? floor.effectiveYield : floor.yieldPerLevel}/时</strong>
       </div>
+      ${
+        nextVisual
+          ? `<div class="row-meta" style="margin-top:-2px;color:var(--ui-accent-gold)">
+              升至 Lv.${nextVisual.targetLevel} 解锁全新 ${esc(nextVisual.label)}
+            </div>`
+          : floor.unlocked && floor.id !== "surface"
+            ? `<div class="row-meta" style="margin-top:-2px;color:var(--ui-accent-gold)">已解锁最高阶 T3 殿堂级实景建筑</div>`
+            : ""
+      }
       ${
         floor.unlocked && floor.nextMilestone
           ? `<div class="row-meta" style="margin-top:-2px;color:var(--ui-accent-cyan)">
@@ -741,18 +821,28 @@ class BunkerGameApp {
   private async handleUpgrade(floorId: FloorId): Promise<void> {
     if (this.busyAction) return;
     this.busyAction = true;
+    const prevFloor = this.appData?.bunker.floors.find((f) => f.id === floorId);
+    const prevTier = prevFloor ? getFloorVisualTier(floorId, prevFloor.level) : 1;
     try {
       const res = await this.gateway.upgradeFloor(floorId);
       this.appData = res.data;
+      const nextFloor = this.appData.bunker.floors.find((f) => f.id === floorId);
+      const nextTier = nextFloor ? getFloorVisualTier(floorId, nextFloor.level) : prevTier;
+      const evolved = nextTier > prevTier;
       this.syncCanvas();
       this.updateHud();
       this.renderInspector();
       if (this.activePanel === "build") this.renderPanel();
       if (res.ok) {
         this.sound.playUpgrade();
-        this.canvas.celebrateFloor(floorId, res.hitMilestone ? "质变产速跃迁" : "升级成功", res.hitMilestone ? "#ffd866" : "#5ce6ff");
+        const label = evolved
+          ? `建筑进化 ${getVisualTierLabel(nextTier)}`
+          : res.hitMilestone
+            ? "质变产速跃迁"
+            : "升级成功";
+        this.canvas.celebrateFloor(floorId, label, evolved || res.hitMilestone ? "#ffd866" : "#5ce6ff");
       }
-      this.showToast(res.message);
+      this.showToast(evolved ? `${res.message}，解锁全新 ${getVisualTierLabel(nextTier)} 建筑实景` : res.message);
     } finally {
       this.busyAction = false;
       this.renderInspector();
@@ -819,15 +909,20 @@ class BunkerGameApp {
                       ? `<button type="button" class="action-btn is-gold" data-m-upgrade="${f.id}" ${data.points >= f.nextUpgradeCost ? "" : "disabled"}>升 Lv.${f.level + 1} (${f.nextUpgradeCost})</button>`
                       : `<span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan);font-weight:500">满级 Lv.${f.maxLevel}</span>`;
                   const msHint = f.unlocked && f.nextMilestone ? `  距 Lv.${f.nextMilestone.targetLevel} 质变 x${f.nextMilestone.nextMult} 差 ${f.nextMilestone.levelsLeft} 级` : "";
+                  const vt = getFloorVisualTier(f.id, f.level);
+                  const nextVt = f.unlocked && f.id !== "surface" ? getNextVisualTierInfo(f.id, f.level) : null;
+                  const vtTag = f.unlocked && f.id !== "surface" ? `<span class="tier-pill is-t${vt}">${esc(getVisualTierLabel(vt))}</span>` : "";
+                  const vtHint = nextVt ? `  Lv.${nextVt.targetLevel} 解锁${nextVt.label}` : "";
                   return `
                     <div class="grouped-row">
                       <div style="cursor:pointer" data-m-focus="${f.id}">
                         <div class="row-title">
                           <span class="floor-code">${esc(f.code)}</span>
                           <span>${esc(f.name)}</span>
+                          ${vtTag}
                           <span style="font-size:var(--fs-sm);color:var(--ui-text-secondary)">${f.unlocked ? `Lv.${f.level}/${f.maxLevel} ${esc(f.tierName)}` : "未开挖"}</span>
                         </div>
-                        <div class="row-meta">产出 +${f.unlocked ? f.effectiveYield : f.yieldPerLevel}/时${f.id !== "surface" && f.unlocked ? `  工位 ${f.assignedCrewIds.length}/${f.crewSlots}  芯片 ${f.equippedChipIds.length}/${f.chipSlots}` : ""}${msHint}</div>
+                        <div class="row-meta">产出 +${f.unlocked ? f.effectiveYield : f.yieldPerLevel}/时${f.id !== "surface" && f.unlocked ? `  工位 ${f.assignedCrewIds.length}/${f.crewSlots}  芯片 ${f.equippedChipIds.length}/${f.chipSlots}` : ""}${msHint}${vtHint}</div>
                       </div>
                       <div>${btnHtml}</div>
                     </div>`;

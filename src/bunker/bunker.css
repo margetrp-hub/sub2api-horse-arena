@@ -222,6 +222,18 @@ input:focus-visible {
   font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--ui-accent-gold);
+  display: inline-block;
+  transition: color 0.16s ease;
+}
+
+.gauge-num.is-popping {
+  animation: hudPointPop 0.36s cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+@keyframes hudPointPop {
+  0% { transform: scale(1); color: #fff4c8; }
+  45% { transform: scale(1.16); color: #fff5cc; text-shadow: 0 0 12px rgba(255, 218, 128, 0.72); }
+  100% { transform: scale(1); color: var(--ui-accent-gold); }
 }
 
 .gauge-num.is-cyan {
@@ -235,11 +247,13 @@ input:focus-visible {
 }
 
 .collect-btn {
+  position: relative;
+  overflow: hidden;
   height: 36px;
   padding: 0 13px;
   border-radius: var(--radius-ctrl);
   border: 1px solid #f7d992;
-  background: linear-gradient(180deg, #e5aa46 0%, #ad6b1a 100%);
+  background: linear-gradient(180deg, #ebb34f 0%, #ad6b1a 100%);
   color: var(--ui-accent-gold-ink);
   font-size: var(--fs-md);
   font-weight: 600;
@@ -251,17 +265,63 @@ input:focus-visible {
   justify-content: center;
   white-space: nowrap;
   pointer-events: auto;
-  transition: opacity 0.14s ease, transform 0.1s ease;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 214, 0.45),
+    0 4px 14px rgba(229, 170, 70, 0.28);
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, filter 0.16s ease;
+}
+
+.collect-btn:not(:disabled) {
+  animation: collectBreath 2.4s ease-in-out infinite;
+}
+
+.collect-btn::after,
+.action-btn.is-gold::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -55%;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(255, 248, 224, 0.38), transparent);
+  transform: skewX(-24deg);
+  pointer-events: none;
+  transition: left 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.collect-btn:hover:not(:disabled)::after,
+.action-btn.is-gold:hover:not(:disabled)::after {
+  left: 120%;
+}
+
+.collect-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
 }
 
 .collect-btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(1px) scale(0.97);
+}
+
+@keyframes collectBreath {
+  0%, 100% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 245, 214, 0.45),
+      0 0 0 0 rgba(245, 206, 125, 0.38),
+      0 4px 14px rgba(229, 170, 70, 0.26);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 245, 214, 0.6),
+      0 0 0 5px rgba(245, 206, 125, 0),
+      0 4px 20px rgba(245, 206, 125, 0.46);
+  }
 }
 
 .collect-btn:disabled {
   background: var(--ui-surface-panel);
   border-color: var(--ui-border-subtle);
   color: var(--ui-text-secondary);
+  box-shadow: none;
+  animation: none;
   cursor: default;
 }
 
@@ -273,11 +333,16 @@ input:focus-visible {
   cursor: pointer;
   color: var(--ui-text-primary);
   pointer-events: auto;
-  transition: border-color 0.14s ease;
+  transition: border-color 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .square-btn:hover {
   border-color: var(--ui-border-focus);
+  transform: translateY(-1px);
+}
+
+.square-btn:active {
+  transform: scale(0.95);
 }
 
 /* ============================================================================
@@ -348,12 +413,18 @@ input:focus-visible {
   justify-content: center;
   gap: 4px;
   cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
 }
 
 .dock-btn:hover {
   border-color: var(--ui-border-brass);
-  background: rgba(62, 45, 32, 0.85);
+  background: rgba(62, 45, 32, 0.88);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.dock-btn:active {
+  transform: translateY(0) scale(0.95);
 }
 
 .dock-btn.is-active {
@@ -431,6 +502,40 @@ input:focus-visible {
   flex-direction: column;
   gap: 10px;
   z-index: 20;
+  animation: inspectorSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes inspectorSlideIn {
+  from { opacity: 0; transform: translateX(12px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+.tier-pill {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.tier-pill.is-t1 {
+  background: rgba(217, 164, 78, 0.14);
+  border: 1px solid rgba(217, 164, 78, 0.42);
+  color: #dfc08c;
+}
+
+.tier-pill.is-t2 {
+  background: rgba(92, 230, 255, 0.18);
+  border: 1px solid rgba(92, 230, 255, 0.56);
+  color: #8ef0ff;
+}
+
+.tier-pill.is-t3 {
+  background: rgba(245, 194, 78, 0.24);
+  border: 1px solid rgba(255, 218, 128, 0.72);
+  color: #ffe596;
 }
 
 .floor-inspector[hidden] {
@@ -524,6 +629,12 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: modalSpringIn 0.24s cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+@keyframes modalSpringIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .modal-header {
@@ -567,6 +678,8 @@ input:focus-visible {
 }
 
 .action-btn {
+  position: relative;
+  overflow: hidden;
   height: 34px;
   padding: 0 12px;
   border-radius: var(--radius-ctrl);
@@ -579,7 +692,16 @@ input:focus-visible {
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
-  transition: opacity 0.12s ease, border-color 0.14s ease;
+  transition: opacity 0.12s ease, border-color 0.14s ease, transform 0.13s cubic-bezier(0.22, 1, 0.36, 1), filter 0.14s ease;
+}
+
+.action-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.action-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
 }
 
 .action-btn:disabled {
@@ -771,6 +893,12 @@ input:focus-visible {
   z-index: 40;
   pointer-events: none;
   white-space: nowrap;
+  animation: toastDropIn 0.22s cubic-bezier(0.22, 1.15, 0.36, 1);
+}
+
+@keyframes toastDropIn {
+  from { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
 .toast-banner[hidden] {
