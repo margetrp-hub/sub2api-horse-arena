@@ -5,9 +5,22 @@ import {
   getNextVisualTierInfo,
   getVisualTierLabel,
 } from "./BunkerCanvas";
-import { buildStationMilestones, computeOverclock } from "./catalog";
+import { OVERCLOCK_TIERS, buildStationMilestones, computeOverclock } from "./catalog";
 import { BunkerGatewayClient } from "./gatewayClient";
 import { uiIcon } from "./icons";
+import {
+  bindKineticRings,
+  bindMagneticWaffles,
+  bindMilestoneRails,
+  bindWaterfallCharts,
+  hydrateSpringSegments,
+  installCraftSpotlightTracker,
+  renderKineticRingHtml,
+  renderMagneticWaffleHtml,
+  renderMilestoneRailHtml,
+  renderYieldWaterfallHtml,
+  updateRollingNumber,
+} from "./kineticWidgets";
 import { renderBunkerPosterDataUrl } from "./posterExport";
 import { BunkerSoundEngine } from "./sound";
 import type {
@@ -137,8 +150,6 @@ class BunkerGameApp {
   private lastGachaRewards: GachaRewardItem[] = [];
   private toastTimer = 0;
   private tutorialStep = -1;
-  private displayedPoints = -1;
-  private pointsAnimRaf = 0;
   private visitingNeighbor: NeighborBunkerSnapshot | null = null;
   private alchemyParams = { temp: "balanced", context: "128k", batch: "steady" };
   private posterDataUrl = "";
@@ -146,6 +157,7 @@ class BunkerGameApp {
 
   constructor(private readonly root: HTMLElement) {
     this.mountShell();
+    installCraftSpotlightTracker(this.root);
     this.initCanvas();
     this.bindEvents();
     this.installDebugHook();
@@ -159,7 +171,7 @@ class BunkerGameApp {
 
         <header class="hud-top">
           <div class="hud-group">
-            <div class="brass-panel brand-plaque">
+            <div class="brass-panel craft-surface brand-plaque">
               <span class="brand-emblem">OH!</span>
               <div class="brand-title">
                 <span class="brand-name">薅乐马算力地堡</span>
@@ -170,7 +182,7 @@ class BunkerGameApp {
               </div>
             </div>
 
-            <div class="brass-panel gauge-strip">
+            <div class="brass-panel craft-surface gauge-strip">
               <button type="button" class="gauge-cell" data-open="build" title="地堡积分与建设">
                 ${uiIcon("coin", 15)}
                 <span class="gauge-num" data-hud-points>--</span>
@@ -213,8 +225,8 @@ class BunkerGameApp {
           </div>
         </header>
 
-        <aside class="brass-panel floor-inspector" data-floor-inspector hidden></aside>
-        <div class="brass-panel visit-banner" data-visit-banner hidden></div>
+        <aside class="brass-panel craft-surface floor-inspector" data-floor-inspector hidden></aside>
+        <div class="brass-panel craft-surface visit-banner" data-visit-banner hidden></div>
 
         <div class="brass-panel mobile-zoom-fab" role="group" aria-label="手机端视角缩放">
           <button type="button" class="zoom-btn" data-zoom="-" aria-label="缩小">${uiIcon("zoomOut", 14)}</button>
@@ -222,11 +234,11 @@ class BunkerGameApp {
           <button type="button" class="zoom-btn" data-zoom="+" aria-label="放大">${uiIcon("zoomIn", 14)}</button>
         </div>
 
-        <aside class="brass-panel tour-card" data-tour-card role="dialog" aria-label="新手引导" hidden></aside>
+        <aside class="brass-panel craft-surface tour-card" data-tour-card role="dialog" aria-label="新手引导" hidden></aside>
 
         <footer class="hud-bottom">
           <div class="hud-bottom-left">
-            <div class="brass-panel telemetry-card" data-open="quests">
+            <div class="brass-panel craft-surface telemetry-card" data-open="quests">
               <div class="telemetry-row">
                 <span>放置产出</span>
                 <span class="telemetry-val" data-stat-yield>+0/时</span>
@@ -242,7 +254,7 @@ class BunkerGameApp {
             </div>
           </div>
 
-          <nav class="brass-panel brass-dock" aria-label="地堡功能导航">
+          <nav class="brass-panel craft-surface brass-dock" aria-label="地堡功能导航">
             <button type="button" class="dock-btn" data-dock="build">
               ${uiIcon("pickaxe", 18)}
               <span>建设</span>
@@ -279,7 +291,7 @@ class BunkerGameApp {
         </footer>
 
         <div class="modal-backdrop" data-modal-backdrop hidden>
-          <div class="brass-panel brass-modal" role="dialog" aria-modal="true">
+          <div class="brass-panel craft-surface brass-modal" role="dialog" aria-modal="true">
             <div class="modal-header">
               <h2 data-modal-title>地堡蓝图</h2>
               <button type="button" class="close-btn" data-close-modal aria-label="关闭">${uiIcon("close", 14)}</button>
@@ -705,13 +717,17 @@ class BunkerGameApp {
       const el = this.root.querySelector(sel);
       if (el) el.textContent = val;
     };
-    this.animateHudPoints(data?.points ?? 0);
+    const setRolling = (sel: string, val: string) => {
+      const el = this.root.querySelector<HTMLElement>(sel);
+      if (el) updateRollingNumber(el, val);
+    };
+    setRolling("[data-hud-points]", String(data?.points ?? 0));
     setText("[data-hud-unit]", data?.pointsLabel ?? "积分");
     setText("[data-hud-depth]", b?.deepestCode ?? "B1");
-    setText("[data-hud-prosperity]", String(b?.prosperity ?? 0));
+    setRolling("[data-hud-prosperity]", String(b?.prosperity ?? 0));
     setText("[data-hud-tokens]", fmtTokens(this.ranking?.totalTokens ?? 0));
     setText("[data-hud-overclock]", `${oc.totalMultiplier}x`);
-    setText("[data-stat-yield]", `+${boostedYield}/时`);
+    setRolling("[data-stat-yield]", `+${boostedYield}/时`);
     setText("[data-stat-codex]", `+${b?.codex.permanentBonusPct ?? 0}%`);
     setText("[data-stat-season]", b ? `Lv.${b.season.level}/${b.season.maxLevel}` : "Lv.0/30");
 
@@ -767,43 +783,6 @@ class BunkerGameApp {
     this.root.querySelectorAll<HTMLButtonElement>("[data-dock]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.dock === this.activePanel);
     });
-  }
-
-  private animateHudPoints(target: number): void {
-    const el = this.root.querySelector<HTMLElement>("[data-hud-points]");
-    if (!el) return;
-    if (this.displayedPoints < 0 || this.displayedPoints === target) {
-      this.displayedPoints = target;
-      el.textContent = String(target);
-      return;
-    }
-    const startVal = this.displayedPoints;
-    const delta = target - startVal;
-    const startTime = performance.now();
-    const duration = 380;
-    if (this.pointsAnimRaf) cancelAnimationFrame(this.pointsAnimRaf);
-
-    if (delta > 0) {
-      el.classList.remove("is-popping");
-      void el.offsetWidth;
-      el.classList.add("is-popping");
-    }
-
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - startTime) / duration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      const cur = Math.round(startVal + delta * eased);
-      this.displayedPoints = cur;
-      el.textContent = String(cur);
-      if (p < 1) {
-        this.pointsAnimRaf = requestAnimationFrame(tick);
-      } else {
-        this.displayedPoints = target;
-        el.textContent = String(target);
-        this.pointsAnimRaf = 0;
-      }
-    };
-    this.pointsAnimRaf = requestAnimationFrame(tick);
   }
 
   private renderInspector(): void {
@@ -1029,6 +1008,11 @@ class BunkerGameApp {
     } else if (this.activePanel === "codex") {
       this.renderCodexPanel(titleEl, bodyEl, data);
     }
+    hydrateSpringSegments(bodyEl);
+    bindKineticRings(bodyEl);
+    bindMagneticWaffles(bodyEl);
+    bindWaterfallCharts(bodyEl);
+    bindMilestoneRails(bodyEl);
   }
 
   private renderBuildPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
@@ -1040,11 +1024,12 @@ class BunkerGameApp {
 
     bodyEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <div class="tab-strip">
-          <button type="button" class="action-btn ${this.buildTab === "floors" ? "is-gold" : "is-ghost"}" data-btab="floors">${uiIcon("layers", 14)}<span>楼层 B1~B10</span></button>
-          <button type="button" class="action-btn ${this.buildTab === "tech" ? "is-gold" : "is-ghost"}" data-btab="tech">${uiIcon("flask", 14)}<span>科技树</span></button>
-          <button type="button" class="action-btn ${this.buildTab === "alchemy" ? "is-gold" : "is-ghost"}" data-btab="alchemy">${uiIcon("flame", 14)}<span>炼丹炉 (${al.discoveredCount}/${al.totalRecipes})</span></button>
-          <button type="button" class="action-btn ${this.buildTab === "prestige" ? "is-gold" : "is-ghost"}" data-btab="prestige">${uiIcon("spark", 14)}<span>纪元飞升 (星核 ${pr.starCores})</span></button>
+        <div class="spring-seg" data-spring-seg="build">
+          <div class="spring-seg-thumb"></div>
+          <button type="button" class="spring-seg-btn" data-active="${this.buildTab === "floors"}" data-btab="floors">${uiIcon("layers", 13)}<span>楼层 B1~B10</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.buildTab === "tech"}" data-btab="tech">${uiIcon("flask", 13)}<span>科技树</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.buildTab === "alchemy"}" data-btab="alchemy">${uiIcon("flame", 13)}<span>炼丹炉 (${al.discoveredCount}/${al.totalRecipes})</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.buildTab === "prestige"}" data-btab="prestige">${uiIcon("spark", 13)}<span>纪元飞升 (${pr.starCores})</span></button>
         </div>
         <span style="font-size:var(--fs-sm);color:var(--ui-accent-gold);font-weight:600">可用 ${data.points} ${esc(data.pointsLabel)}</span>
       </div>
@@ -1168,20 +1153,31 @@ class BunkerGameApp {
                     )
                     .join("")}
                 </div>`
-            : `<div class="grouped-list">
+            : `<div class="hairline-ledger">
+                <div class="hairline-ledger-cell">
+                  <span class="hairline-ledger-lbl">当前纪元</span>
+                  <span class="hairline-ledger-val is-gold">${esc(pr.eraTitle)}</span>
+                </div>
+                <div class="hairline-ledger-cell">
+                  <span class="hairline-ledger-lbl">星核常驻增幅</span>
+                  <span class="hairline-ledger-val is-cyan">${pr.starCores} 枚 (+${pr.starCoreBonusPct}%)</span>
+                </div>
+                <div class="hairline-ledger-cell">
+                  <span class="hairline-ledger-lbl">飞升门槛进度</span>
+                  <span class="hairline-ledger-val">${data.bunker.prosperity}/${pr.reqProsperity} (${pPct}%)</span>
+                </div>
+              </div>
+              <div class="grouped-list">
                 <div class="grouped-row is-highlight">
                   <div style="flex:1;min-width:0">
                     <div class="row-title">
-                      <span class="floor-code">${esc(pr.eraTitle)}</span>
-                      <span style="color:var(--ui-accent-cyan);font-weight:600">星核 ${pr.starCores} 枚（常驻 +${pr.starCoreBonusPct}%）</span>
+                      <span class="floor-code">纪元跃迁</span>
+                      <span>${pr.canAscend ? `立即飞升可得 +${pr.ascendRewardCores} 枚星核与 +200 赛季经验` : `繁荣度达 ${pr.reqProsperity} 或开挖至 B${pr.reqUnderground} 解锁`}</span>
                     </div>
                     <div class="row-meta" style="margin-top:4px">
-                      飞升永久保留全部小马与星级、芯片、AI 天团图鉴、科技树、成就与勋章；仅重挖楼层并永久提升单层等级上限 +5 级与结算星核
+                      永久保留全部小马与星级、芯片、AI 天团图鉴、科技树、成就与勋章；仅重挖楼层并永久提升单层等级上限 +5 级
                     </div>
-                    <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${pPct}%"></div></div>
-                    <div class="row-meta" style="margin-top:4px">
-                      ${pr.canAscend ? `已满足飞升条件：立即飞升可获得 +${pr.ascendRewardCores} 枚星核与 +200 赛季经验` : `飞升门槛：繁荣度达 ${pr.reqProsperity}（当前 ${data.bunker.prosperity}）或开挖至 B${pr.reqUnderground}`}
-                    </div>
+                    <div class="hairline-bar" style="margin-top:8px"><div class="hairline-fill" style="width:${pPct}%"></div></div>
                   </div>
                   <button type="button" class="action-btn is-gold" data-do-ascend ${pr.canAscend ? "" : "disabled"}>
                     ${pr.canAscend ? `飞升 +${pr.ascendRewardCores} 星核` : "未达门槛"}
@@ -1304,11 +1300,12 @@ class BunkerGameApp {
 
     bodyEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <div class="tab-strip">
-          <button type="button" class="action-btn ${this.crewTab === "roster" ? "is-gold" : "is-ghost"}" data-ctab="roster">${uiIcon("crew", 14)}<span>小马派驻 (${data.bunker.codex.crewCollected}/${data.bunker.codex.crewTotal})</span></button>
-          <button type="button" class="action-btn ${this.crewTab === "synergies" ? "is-gold" : "is-ghost"}" data-ctab="synergies">${uiIcon("heart", 14)}<span>双马羁绊 (${activeSynCount}/${data.bunker.synergies.length})</span></button>
-          <button type="button" class="action-btn ${this.crewTab === "vips" ? "is-gold" : "is-ghost"}" data-ctab="vips">${uiIcon("spark", 14)}<span>AI 天团顾问 (${data.bunker.vipInvites})</span></button>
-          <button type="button" class="action-btn ${this.crewTab === "expeditions" ? "is-gold" : "is-ghost"}" data-ctab="expeditions">${uiIcon("pickaxe", 14)}<span>地心远征 (${exp.active.length}/${exp.maxSlots})</span></button>
+        <div class="spring-seg" data-spring-seg="crew">
+          <div class="spring-seg-thumb"></div>
+          <button type="button" class="spring-seg-btn" data-active="${this.crewTab === "roster"}" data-ctab="roster">${uiIcon("crew", 13)}<span>小马 (${data.bunker.codex.crewCollected}/${data.bunker.codex.crewTotal})</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.crewTab === "synergies"}" data-ctab="synergies">${uiIcon("heart", 13)}<span>羁绊 (${activeSynCount}/${data.bunker.synergies.length})</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.crewTab === "vips"}" data-ctab="vips">${uiIcon("spark", 13)}<span>AI 天团 (${data.bunker.vipInvites})</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.crewTab === "expeditions"}" data-ctab="expeditions">${uiIcon("pickaxe", 13)}<span>远征 (${exp.active.length}/${exp.maxSlots})</span></button>
         </div>
         <span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan)">${esc(activeBuff)}</span>
       </div>
@@ -1587,9 +1584,19 @@ class BunkerGameApp {
     const canTen = g.tickets >= 10 || data.points >= g.tenCost;
 
     bodyEl.innerHTML = `
-      <div class="kv-line" style="border-top:0;padding-top:0">
-        <span>扭蛋币 ${g.tickets} 枚  可用积分 ${data.points}</span>
-        <strong>距 SR 保底 ${Math.max(1, 10 - g.pitySr)} 抽  距 SSR 保底 ${Math.max(1, 30 - g.pitySsr)} 抽</strong>
+      <div class="hairline-ledger">
+        <div class="hairline-ledger-cell">
+          <span class="hairline-ledger-lbl">扭蛋币 / 可用积分</span>
+          <span class="hairline-ledger-val is-gold">${g.tickets} 枚 / ${data.points}</span>
+        </div>
+        <div class="hairline-ledger-cell">
+          <span class="hairline-ledger-lbl">距 SR 保底</span>
+          <span class="hairline-ledger-val">${Math.max(1, 10 - g.pitySr)} 抽</span>
+        </div>
+        <div class="hairline-ledger-cell">
+          <span class="hairline-ledger-lbl">距 SSR 保底</span>
+          <span class="hairline-ledger-val is-cyan">${Math.max(1, 30 - g.pitySsr)} 抽</span>
+        </div>
       </div>
       <div class="gacha-stage">
         <div class="gacha-orb ${this.gachaSpinning ? "is-shaking" : ""}">
@@ -1612,7 +1619,7 @@ class BunkerGameApp {
                 ${this.lastGachaRewards
                   .map(
                     (r) => `
-                    <div class="gacha-card is-${r.rarity}">
+                    <div class="gacha-card craft-surface is-${r.rarity}">
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
                         <span class="rarity-tag rarity-${r.rarity}">${r.rarity}</span>
                         ${r.isNew ? `<span style="font-size:10px;color:var(--ui-state-ok);font-weight:600">NEW</span>` : ""}
@@ -1660,20 +1667,52 @@ class BunkerGameApp {
     const wd = data.bunker.wonder;
     const soc = data.bunker.social;
 
+    const wonderRailHtml = renderMilestoneRailHtml(
+      wd.tiers.map((wt) => ({
+        id: `wd-${wt.tier}`,
+        shortLabel: `${wt.target}`,
+        title: `奇观阶段 ${wt.tier}`,
+        target: wt.target,
+        reward: wt.rewardSummary,
+        status: wt.claimed ? "claimed" : wt.claimable ? "claimable" : "locked",
+      })),
+      wd.progress,
+      wd.tiers[wd.tiers.length - 1]?.target ?? 8000,
+      `周度星际奇观总进度 ${wd.progress}`,
+      `全服常驻产速 +${wd.globalYieldPct}%`,
+    );
+
+    const msRailHtml = renderMilestoneRailHtml(
+      milestones.map((m) => ({
+        id: m.id,
+        shortLabel: fmtTokens(m.targetTokens),
+        title: m.label,
+        target: m.targetTokens,
+        reward: m.rewardSummary,
+        status: m.claimed ? "claimed" : m.reached ? "claimable" : "locked",
+      })),
+      stationTotal,
+      milestones[milestones.length - 1]?.targetTokens ?? 1_000_000_000,
+      `全站本周累计消耗 ${fmtTokens(stationTotal)}`,
+      `悬停节点查看空投奖励`,
+    );
+
     bodyEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <div class="tab-strip">
-          <button type="button" class="action-btn ${this.rankTab === "tokens" ? "is-gold" : "is-ghost"}" data-rtab="tokens">算力 TOP 10</button>
-          <button type="button" class="action-btn ${this.rankTab === "bunker" ? "is-gold" : "is-ghost"}" data-rtab="bunker">繁荣串门榜</button>
-          <button type="button" class="action-btn ${this.rankTab === "wonder" ? "is-gold" : "is-ghost"}" data-rtab="wonder">${uiIcon("spark", 14)}<span>奇观共建</span></button>
-          <button type="button" class="action-btn ${this.rankTab === "milestones" ? "is-gold" : "is-ghost"}" data-rtab="milestones">${uiIcon("gift", 14)}<span>周耗空投</span></button>
+        <div class="spring-seg" data-spring-seg="ranking">
+          <div class="spring-seg-thumb"></div>
+          <button type="button" class="spring-seg-btn" data-active="${this.rankTab === "tokens"}" data-rtab="tokens">算力 TOP 10</button>
+          <button type="button" class="spring-seg-btn" data-active="${this.rankTab === "bunker"}" data-rtab="bunker">繁荣串门榜</button>
+          <button type="button" class="spring-seg-btn" data-active="${this.rankTab === "wonder"}" data-rtab="wonder">${uiIcon("spark", 13)}<span>奇观共建</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.rankTab === "milestones"}" data-rtab="milestones">${uiIcon("gift", 13)}<span>周耗空投</span></button>
         </div>
         ${
           this.rankTab === "tokens"
-            ? `<div style="display:flex;gap:4px">
+            ? `<div class="spring-seg is-cyan" data-spring-seg="rank-period">
+                <div class="spring-seg-thumb"></div>
                 ${(["today", "week", "month"] as RankingPeriod[])
                   .map(
-                    (p) => `<button type="button" class="action-btn ${this.period === p ? "is-cyan" : "is-ghost"}" style="height:30px;padding:0 9px;font-size:var(--fs-sm)" data-rperiod="${p}">
+                    (p) => `<button type="button" class="spring-seg-btn" style="height:26px;padding:0 9px" data-active="${this.period === p}" data-rperiod="${p}">
                       ${p === "today" ? "日" : p === "week" ? "周" : "月"}
                     </button>`,
                   )
@@ -1685,15 +1724,29 @@ class BunkerGameApp {
 
       ${
         this.rankTab === "wonder"
-          ? `<div class="grouped-list">
+          ? `<div class="hairline-ledger">
+              <div class="hairline-ledger-cell">
+                <span class="hairline-ledger-lbl">全站奇观总进度</span>
+                <span class="hairline-ledger-val is-cyan">${wd.progress}</span>
+              </div>
+              <div class="hairline-ledger-cell">
+                <span class="hairline-ledger-lbl">我已投料</span>
+                <span class="hairline-ledger-val is-gold">${wd.myContributed}</span>
+              </div>
+              <div class="hairline-ledger-cell">
+                <span class="hairline-ledger-lbl">全服产速增益</span>
+                <span class="hairline-ledger-val is-ok">+${wd.globalYieldPct}%</span>
+              </div>
+            </div>
+            ${wonderRailHtml}
+            <div class="grouped-list">
               <div class="grouped-row is-highlight">
                 <div style="flex:1;min-width:0">
                   <div class="row-title">
-                    <span class="floor-code">全站周度星际算力奇观</span>
-                    <span style="color:var(--ui-accent-cyan);font-weight:600">总进度 ${wd.progress}（我已投料 ${wd.myContributed}）</span>
+                    <span class="floor-code">投料共建</span>
+                    <span>全站真实 Token 流量与玩家投料共同推进周度奇观</span>
                   </div>
-                  <div class="row-meta" style="margin-top:4px">全站真实 Token 流量与玩家投料共同推进进度；当前全服激活产速加成 +${wd.globalYieldPct}%</div>
-                  <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${Math.min(100, Math.round((wd.progress / 8000) * 100))}%"></div></div>
+                  <div class="row-meta">每次投料同步增加全服进度、个人贡献与赛季经验</div>
                 </div>
                 <button type="button" class="action-btn is-gold" data-wonder-contrib ${data.points >= wd.contributeCost ? "" : "disabled"}>
                   投料 (${wd.contributeCost})
@@ -1733,10 +1786,7 @@ class BunkerGameApp {
               }
             </div>`
           : this.rankTab === "milestones"
-          ? `<div class="kv-line" style="border-top:0;padding-top:0">
-              <span>全站本周累计消耗 Token</span>
-              <strong style="color:var(--ui-accent-cyan)">${fmtTokens(stationTotal)}</strong>
-            </div>
+          ? `${msRailHtml}
             <div class="grouped-list">
               ${milestones
                 .map((m) => {
@@ -1750,7 +1800,7 @@ class BunkerGameApp {
                     <div class="grouped-row ${m.reached && !m.claimed ? "is-highlight" : ""}">
                       <div>
                         <div class="row-title"><span>${esc(m.label)}</span><span class="floor-code">${esc(m.rewardSummary)}</span></div>
-                        <div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:${pct}%"></div></div>
+                        <div class="hairline-bar" style="margin-top:6px"><div class="hairline-fill" style="width:${pct}%"></div></div>
                       </div>
                       <div>${btn}</div>
                     </div>`;
@@ -1882,32 +1932,112 @@ class BunkerGameApp {
     const st = data.bunker.streak;
     const sp = data.bunker.season;
     const ach = data.bunker.achievements;
-    const medalPct = Math.min(100, Math.round(((st.totalCheckins % 30) / 30) * 100));
+    const cycleDays = st.totalCheckins % 30;
     const spPct = Math.min(100, Math.round((sp.currentLevelXp / Math.max(1, sp.xpPerLevel)) * 100));
     const sortedAch = [...ach.list].sort((a, b) => Number(b.claimable) - Number(a.claimable) || Number(a.claimed) - Number(b.claimed));
 
+    const attendanceWaffleHtml = renderMagneticWaffleHtml({
+      id: "attendance",
+      cols: 10,
+      title: "30 天全勤印章矩阵",
+      heroValue: `${cycleDays}/30 天`,
+      heroSub: `已获全勤勋章 ${st.monthlyMedals} 枚 (永久产速 +${st.monthlyMedals * 5}%)`,
+      cells: Array.from({ length: 30 }, (_, idx) => {
+        const dayNum = idx + 1;
+        const done = dayNum <= cycleDays;
+        const isMilestone = dayNum % 7 === 0 || dayNum === 30;
+        return {
+          id: `day-${dayNum}`,
+          label: `周期第 ${dayNum} 天`,
+          detail: dayNum === 30 ? "颁授永久全勤勋章 (+5% 全局产速)" : dayNum % 7 === 0 ? "周满签额外 +2 扭蛋币 +1 邀请函" : "每日签到 +积分 +1 扭蛋币 +60 EXP",
+          statusText: done ? "已打卡" : isMilestone ? "里程碑" : "待打卡",
+          category: isMilestone ? "milestone" : "normal",
+          state: done ? "claimed" : isMilestone ? "claimable" : "locked",
+          color: dayNum === 30 ? "#57d68d" : "#e8b55c",
+        };
+      }),
+    });
+
+    const seasonWaffleHtml = renderMagneticWaffleHtml({
+      id: "season",
+      cols: 10,
+      title: `${sp.monthKey} 赛季通行证矩阵`,
+      heroValue: `Lv.${sp.level}/${sp.maxLevel}`,
+      heroSub: `本级经验 ${sp.currentLevelXp}/${sp.xpPerLevel} EXP (点击青色高亮格可直接领取)`,
+      cells: sp.rewards.map((r) => ({
+        id: `sp-${r.level}`,
+        label: `通行证 Lv.${r.level}`,
+        detail: r.summary,
+        statusText: r.claimed ? "已领取" : r.claimable ? "可领取" : `Lv.${r.level} 解锁`,
+        category: r.claimed ? "claimed" : r.claimable ? "claimable" : "locked",
+        state: r.claimed ? "claimed" : r.claimable ? "claimable" : "locked",
+        color: r.level % 10 === 0 ? "#57d68d" : "#e8b55c",
+        actionAttr: r.claimable ? `data-season-claim="${r.level}"` : undefined,
+      })),
+    });
+
+    const achCatColors: Record<string, string> = {
+      基建: "#e8b55c",
+      收集: "#5ce6ff",
+      经营: "#57d68d",
+      传奇: "#c792ff",
+    };
+    const mapAchBucket = (rawCat: string): string => {
+      if (rawCat === "掘进" || rawCat === "建设") return "基建";
+      if (rawCat === "马团" || rawCat === "芯片" || rawCat === "天团") return "收集";
+      if (rawCat === "飞升") return "传奇";
+      return "经营";
+    };
+    const achCatOrder = ["基建", "收集", "经营", "传奇"];
+    const achWaffleHtml = renderMagneticWaffleHtml({
+      id: "achievements",
+      cols: 8,
+      title: "终身成就 24 格磁力矩阵",
+      heroValue: `${ach.claimedCount}/${ach.totalCount}`,
+      heroSub: `当前常驻成就光环 +${ach.claimedCount * 2}% (全满 +${ach.totalCount * 2}%)`,
+      cells: ach.list.map((a) => {
+        const bucket = mapAchBucket(a.category);
+        return {
+          id: a.id,
+          label: `${a.category} ${a.name}`,
+          detail: `${a.desc} (${a.progress}/${a.target})`,
+          statusText: a.claimed ? "已达成 +2%" : a.claimable ? "可领取" : `${Math.min(100, Math.round((a.progress / Math.max(1, a.target)) * 100))}%`,
+          category: bucket,
+          state: a.claimed ? "claimed" : a.claimable ? "claimable" : "locked",
+          color: achCatColors[bucket] ?? "#e8b55c",
+          actionAttr: a.claimable ? `data-ach-claim="${a.id}"` : undefined,
+        };
+      }),
+      categories: achCatOrder.map((cat) => {
+        const items = ach.list.filter((a) => mapAchBucket(a.category) === cat);
+        const done = items.filter((a) => a.claimed).length;
+        return { id: cat, label: cat, countText: `${done}/${items.length}`, color: achCatColors[cat] ?? "#e8b55c" };
+      }),
+    });
+
     bodyEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <div class="tab-strip">
-          <button type="button" class="action-btn ${this.questTab === "daily" ? "is-gold" : "is-ghost"}" data-qtab="daily">${uiIcon("tasks", 14)}<span>每日与连签</span></button>
-          <button type="button" class="action-btn ${this.questTab === "season" ? "is-gold" : "is-ghost"}" data-qtab="season">${uiIcon("gift", 14)}<span>月度通行证 Lv.${sp.level}${sp.claimableCount ? ` (${sp.claimableCount})` : ""}</span></button>
-          <button type="button" class="action-btn ${this.questTab === "achievements" ? "is-gold" : "is-ghost"}" data-qtab="achievements">${uiIcon("trophy", 14)}<span>终身成就 (${ach.claimedCount}/${ach.totalCount})${ach.claimableCount ? ` +${ach.claimableCount}` : ""}</span></button>
+        <div class="spring-seg" data-spring-seg="quests">
+          <div class="spring-seg-thumb"></div>
+          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "daily"}" data-qtab="daily">${uiIcon("tasks", 13)}<span>每日与连签</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "season"}" data-qtab="season">${uiIcon("gift", 13)}<span>月度通行证 Lv.${sp.level}${sp.claimableCount ? ` (${sp.claimableCount})` : ""}</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "achievements"}" data-qtab="achievements">${uiIcon("trophy", 13)}<span>终身成就 (${ach.claimedCount}/${ach.totalCount})${ach.claimableCount ? ` +${ach.claimableCount}` : ""}</span></button>
         </div>
       </div>
 
       ${
         this.questTab === "daily"
-          ? `<div class="mascot-bar" data-mascot-slot="cow-boss">
+          ? `<div class="mascot-bar craft-surface" data-mascot-slot="cow-boss">
               <div class="mascot-avatar">${COW_BOSS_MASCOT_SVG}</div>
               <div style="flex:1;min-width:0">
                 <div class="row-title">牛老板全勤站  连签 ${st.current} 天（累计 ${st.totalCheckins} 天）</div>
                 <div class="row-meta">每满 7 天额外送 2 扭蛋币与 1 邀请函；每累计 30 天颁授永久全勤勋章（已获 ${st.monthlyMedals} 枚，永久产速 +${st.monthlyMedals * 5}%）</div>
-                <div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:${medalPct}%"></div></div>
               </div>
               <button type="button" class="action-btn ${checked ? "is-ghost" : "is-gold"}" data-q-checkin ${checked ? "disabled" : ""}>
                 ${checked ? `${uiIcon("check", 14)}<span>已签到</span>` : `<span>签到领奖</span>`}
               </button>
             </div>
+            ${attendanceWaffleHtml}
             <div class="grouped-list">
               ${data.quests
                 .map(
@@ -1926,7 +2056,8 @@ class BunkerGameApp {
                 .join("")}
             </div>`
           : this.questTab === "season"
-            ? `<div class="grouped-list">
+            ? `${seasonWaffleHtml}
+              <div class="grouped-list">
                 <div class="grouped-row is-highlight">
                   <div style="flex:1;min-width:0">
                     <div class="row-title">
@@ -1934,8 +2065,8 @@ class BunkerGameApp {
                       <span style="color:var(--ui-accent-cyan);font-weight:600">当前 Lv.${sp.level}/${sp.maxLevel}</span>
                       ${sp.completedSeasons > 0 ? `<span class="floor-code">满级奖杯 ${sp.completedSeasons}</span>` : ""}
                     </div>
-                    <div class="row-meta">签到、收离线产出、升楼层、点事件、扭蛋与远征均实时上涨赛季经验，每月刷新全新 30 级免费大奖</div>
-                    <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${spPct}%"></div></div>
+                    <div class="row-meta">签到、收产出、升楼层、点事件与远征均涨赛季经验，每月刷新 30 级免费大奖</div>
+                    <div class="hairline-bar" style="margin-top:8px"><div class="hairline-fill" style="width:${spPct}%"></div></div>
                     <div class="row-meta" style="margin-top:4px">当前经验 ${sp.currentLevelXp}/${sp.xpPerLevel} EXP</div>
                   </div>
                 </div>
@@ -1959,10 +2090,7 @@ class BunkerGameApp {
                   })
                   .join("")}
               </div>`
-            : `<div class="kv-line" style="border-top:0;padding-top:0">
-                <span>每领取 1 项终身成就永久叠加 +2% 全局产速（全满 +48% 永久光环）</span>
-                <strong>已解锁 ${ach.claimedCount}/${ach.totalCount}</strong>
-              </div>
+            : `${achWaffleHtml}
               <div class="grouped-list">
                 ${sortedAch
                   .map((a) => {
@@ -1981,7 +2109,7 @@ class BunkerGameApp {
                             <span style="font-size:11px;color:var(--ui-accent-gold)">+${a.points} 积分${a.tickets ? ` +${a.tickets} 扭蛋币` : ""}${a.starCores ? ` +${a.starCores} 星核` : ""}</span>
                           </div>
                           <div class="row-meta">${esc(a.desc)}</div>
-                          <div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:${pct}%"></div></div>
+                          <div class="hairline-bar" style="margin-top:6px"><div class="hairline-fill" style="width:${pct}%"></div></div>
                         </div>
                         <div>${btn}</div>
                       </div>`;
@@ -2050,35 +2178,94 @@ class BunkerGameApp {
       );
     }
 
+    const baseFloorYield = b.floors
+      .filter((f) => f.unlocked)
+      .reduce((sum, f) => sum + f.level * f.yieldPerLevel * (f.milestoneMult ?? 1), 0);
+    const floorBonusDelta = Math.max(0, b.hourlyYield - baseFloorYield);
+    const finalHourly = Math.round(b.hourlyYield * oc.totalMultiplier);
+    const ocBonusDelta = Math.max(0, finalHourly - b.hourlyYield);
+    const codexShare = Math.min(floorBonusDelta, Math.round((baseFloorYield * b.codex.permanentBonusPct) / 100));
+    const infraBonus = Math.max(0, floorBonusDelta - codexShare);
+
+    const ocRailNodes = OVERCLOCK_TIERS.slice(1).map((t) => ({
+      id: `oc-${t.tokens}`,
+      shortLabel: fmtTokens(t.tokens),
+      title: t.badge,
+      target: t.tokens,
+      reward: `基础超频 ${t.multiplier}x`,
+      status: (oc.personalTokens >= t.tokens ? "claimed" : "locked") as "claimed" | "claimable" | "locked",
+    }));
+    const ocRailHtml = renderMilestoneRailHtml(
+      ocRailNodes,
+      oc.personalTokens,
+      OVERCLOCK_TIERS[OVERCLOCK_TIERS.length - 1].tokens,
+      `个人 7 日算力 ${fmtTokens(oc.personalTokens)} Token`,
+      oc.nextTierTokens ? `距「${oc.nextBadgeTitle}」差 ${fmtTokens(Math.max(0, oc.nextTierTokens - oc.personalTokens))}` : "已登顶星际母港传奇",
+    );
+
+    const yieldWaterfallHtml = renderYieldWaterfallHtml(
+      [
+        { id: "base", label: "基础楼层", value: Math.round(baseFloorYield), formattedValue: `+${Math.round(baseFloorYield)}`, detail: "已开挖楼层等级与 5 级质变产速", color: "#d9a44e" },
+        { id: "infra", label: "船员科技", value: Math.round(infraBonus), formattedValue: `+${Math.round(infraBonus)}`, detail: "小马派驻、楼层芯片、科技与奇观增幅", color: "#57d68d" },
+        { id: "codex", label: "图鉴星核", value: Math.round(codexShare), formattedValue: `+${Math.round(codexShare)}`, detail: `永久图鉴 +${b.codex.permanentBonusPct}% 与星核加成`, color: "#c792ff" },
+        { id: "oc", label: "Token超频", value: Math.round(ocBonusDelta), formattedValue: `+${Math.round(ocBonusDelta)}`, detail: `${oc.totalMultiplier}x 纯正向算力倍增`, color: "#5ce6ff" },
+        { id: "final", label: "最终时产", value: finalHourly, formattedValue: `+${finalHourly}/时`, detail: "全堡每小时实时产出积分", isTotal: true, color: "#f5ce7d" },
+      ],
+      "全堡时产算力拆解瀑布图",
+      `当前实际时产 +${finalHourly}/时 (悬停柱体查看构成分解)`,
+    );
+
+    const crewBonus = b.codex.crewCollected * 3 + (b.codex.crewCollected >= b.codex.crewTotal ? 20 : 0);
+    const chipBonusPct = b.codex.chipsCollected * 3 + (b.codex.chipsCollected >= b.codex.chipsTotal ? 20 : 0);
+    const vipBonusPct = b.codex.vipsMet * 3 + (b.codex.vipsMet >= b.codex.vipsTotal ? 25 : 0);
+    const alchBonusPct = b.alchemy.discoveredCount * 2;
+    const metaAuraPct = Math.max(0, b.codex.permanentBonusPct - (crewBonus + chipBonusPct + vipBonusPct + alchBonusPct));
+    const totalCollectedItems = b.codex.crewCollected + b.codex.chipsCollected + b.codex.vipsMet + b.alchemy.discoveredCount;
+    const totalCatalogItems = b.codex.crewTotal + b.codex.chipsTotal + b.codex.vipsTotal + b.alchemy.totalRecipes;
+
+    const ringSlices = [
+      { id: "crew", label: "3A 小马船员", value: b.codex.crewCollected, maxValue: b.codex.crewTotal, countText: `${b.codex.crewCollected}/${b.codex.crewTotal}`, bonusText: `+${crewBonus}%`, color: "#e8b55c" },
+      { id: "chips", label: "楼层增益芯片", value: b.codex.chipsCollected, maxValue: b.codex.chipsTotal, countText: `${b.codex.chipsCollected}/${b.codex.chipsTotal}`, bonusText: `+${chipBonusPct}%`, color: "#5ce6ff" },
+      { id: "vips", label: "AI 天团访客", value: b.codex.vipsMet, maxValue: b.codex.vipsTotal, countText: `${b.codex.vipsMet}/${b.codex.vipsTotal}`, bonusText: `+${vipBonusPct}%`, color: "#c792ff" },
+      { id: "alchemy", label: "B6 炼丹丹方", value: b.alchemy.discoveredCount, maxValue: b.alchemy.totalRecipes, countText: `${b.alchemy.discoveredCount}/${b.alchemy.totalRecipes}`, bonusText: `+${alchBonusPct}%`, color: "#57d68d" },
+      ...(metaAuraPct > 0
+        ? [{ id: "meta", label: "羁绊成就星核", value: metaAuraPct, maxValue: Math.max(metaAuraPct, 20), countText: `常驻光环`, bonusText: `+${metaAuraPct}%`, color: "#f59e0b" }]
+        : []),
+    ];
+
+    const codexRingHtml = renderKineticRingHtml(
+      ringSlices,
+      "常驻图鉴光环",
+      `+${b.codex.permanentBonusPct}%`,
+      `${totalCollectedItems}/${totalCatalogItems} 项收录`,
+    );
+
     bodyEl.innerHTML = `
-      <div class="tab-strip">
-        <button type="button" class="action-btn ${this.codexTab === "overclock" ? "is-gold" : "is-ghost"}" data-xtab="overclock">${uiIcon("bolt", 14)}<span>Token 超频</span></button>
-        <button type="button" class="action-btn ${this.codexTab === "chips" ? "is-gold" : "is-ghost"}" data-xtab="chips">${uiIcon("chip", 14)}<span>芯片与套装 (${b.codex.chipsCollected}/${b.codex.chipsTotal})</span></button>
-        <button type="button" class="action-btn ${this.codexTab === "collection" ? "is-gold" : "is-ghost"}" data-xtab="collection">${uiIcon("star", 14)}<span>图鉴加成 (+${b.codex.permanentBonusPct}%)</span></button>
-        <button type="button" class="action-btn ${this.codexTab === "poster" ? "is-gold" : "is-ghost"}" data-xtab="poster">${uiIcon("poster", 14)}<span>极客战报卡</span></button>
+      <div class="spring-seg" data-spring-seg="codex">
+        <div class="spring-seg-thumb"></div>
+        <button type="button" class="spring-seg-btn" data-active="${this.codexTab === "overclock"}" data-xtab="overclock">${uiIcon("bolt", 13)}<span>Token 超频</span></button>
+        <button type="button" class="spring-seg-btn" data-active="${this.codexTab === "chips"}" data-xtab="chips">${uiIcon("chip", 13)}<span>芯片与套装 (${b.codex.chipsCollected}/${b.codex.chipsTotal})</span></button>
+        <button type="button" class="spring-seg-btn" data-active="${this.codexTab === "collection"}" data-xtab="collection">${uiIcon("star", 13)}<span>图鉴加成 (+${b.codex.permanentBonusPct}%)</span></button>
+        <button type="button" class="spring-seg-btn" data-active="${this.codexTab === "poster"}" data-xtab="poster">${uiIcon("poster", 13)}<span>极客战报卡</span></button>
       </div>
       ${
         this.codexTab === "overclock"
-          ? `<div class="grouped-list">
-              <div class="grouped-row is-highlight">
-                <div>
-                  <div class="row-title">
-                    <span class="floor-code">${esc(oc.badgeTitle)}</span>
-                    <span style="color:var(--ui-accent-cyan);font-weight:600">当前总超频 ${oc.totalMultiplier}x</span>
-                  </div>
-                  <div class="row-meta">个人近 7 日 Token：${fmtTokens(oc.personalTokens)}${oc.chipBonus > 0 ? `  芯片额外 +${oc.chipBonus}x` : ""}  纯正向产速增幅，不卡楼层开挖</div>
-                  <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${oc.progressPct}%"></div></div>
-                  <div class="row-meta" style="margin-top:5px">${oc.nextTierTokens ? `距离下一工牌「${esc(oc.nextBadgeTitle || "")}」还需 ${fmtTokens(Math.max(0, oc.nextTierTokens - oc.personalTokens))} Token` : "已达最高传奇超频工牌"}</div>
-                </div>
+          ? `<div class="hairline-ledger">
+              <div class="hairline-ledger-cell">
+                <span class="hairline-ledger-lbl">荣誉工牌</span>
+                <span class="hairline-ledger-val is-gold">${esc(oc.badgeTitle)}</span>
               </div>
-              <div class="grouped-row">
-                <div>
-                  <div class="row-title">离线放置蓄能上限</div>
-                  <div class="row-meta">当前最长可累计 ${b.offlineCapHours} 小时离线产出（升级「离线蓄能电池」科技与蓄能芯片最高可扩至 24 小时）</div>
-                </div>
-                <strong style="color:var(--ui-accent-gold)">${b.offlineCapHours}h</strong>
+              <div class="hairline-ledger-cell">
+                <span class="hairline-ledger-lbl">总超频倍率</span>
+                <span class="hairline-ledger-val is-cyan">${oc.totalMultiplier}x${oc.chipBonus > 0 ? ` (+${oc.chipBonus}x 芯片)` : ""}</span>
               </div>
-            </div>`
+              <div class="hairline-ledger-cell">
+                <span class="hairline-ledger-lbl">离线蓄能上限</span>
+                <span class="hairline-ledger-val">${b.offlineCapHours} 小时</span>
+              </div>
+            </div>
+            ${ocRailHtml}
+            ${yieldWaterfallHtml}`
           : this.codexTab === "chips"
             ? `<div class="grouped-list" style="margin-bottom:8px">
                 ${b.chipSets
@@ -2139,27 +2326,19 @@ class BunkerGameApp {
                   </button>
                 </div>
               </div>`
-            : `<div class="grouped-list">
-                <div class="grouped-row is-highlight">
-                  <div>
-                    <div class="row-title">3A 小马船员图鉴</div>
-                    <div class="row-meta">每收集 1 位永久 +3%，集齐全部 10 位额外 +20%</div>
-                  </div>
-                  <strong style="color:var(--ui-accent-gold)">${b.codex.crewCollected}/${b.codex.crewTotal}</strong>
+            : `${codexRingHtml}
+              <div class="hairline-ledger">
+                <div class="hairline-ledger-cell">
+                  <span class="hairline-ledger-lbl">图鉴总收集度</span>
+                  <span class="hairline-ledger-val is-gold">${Math.round((totalCollectedItems / Math.max(1, totalCatalogItems)) * 100)}% (${totalCollectedItems}/${totalCatalogItems})</span>
                 </div>
-                <div class="grouped-row">
-                  <div>
-                    <div class="row-title">楼层增益芯片图鉴</div>
-                    <div class="row-meta">每解锁 1 枚永久 +3%，集齐全部 12 枚额外 +20%</div>
-                  </div>
-                  <strong style="color:var(--ui-accent-gold)">${b.codex.chipsCollected}/${b.codex.chipsTotal}</strong>
+                <div class="hairline-ledger-cell">
+                  <span class="hairline-ledger-lbl">当前永久常驻光环</span>
+                  <span class="hairline-ledger-val is-cyan">+${b.codex.permanentBonusPct}%</span>
                 </div>
-                <div class="grouped-row">
-                  <div>
-                    <div class="row-title">AI 天团访客图鉴</div>
-                    <div class="row-meta">每邂逅 1 位永久 +3%，集齐全部 8 位成员额外 +25%</div>
-                  </div>
-                  <strong style="color:var(--ui-accent-cyan)">${b.codex.vipsMet}/${b.codex.vipsTotal}</strong>
+                <div class="hairline-ledger-cell">
+                  <span class="hairline-ledger-lbl">齐套隐藏奖励</span>
+                  <span class="hairline-ledger-val is-ok is-compact">马+20% 芯+20% 团+25%</span>
                 </div>
               </div>`
       }
