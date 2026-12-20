@@ -246,6 +246,54 @@ input:focus-visible {
   font-weight: 500;
 }
 
+.fever-hud-btn {
+  height: 36px;
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--ui-accent-gold);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: auto;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.18s ease;
+}
+
+.fever-hud-btn:hover {
+  border-color: var(--ui-border-focus);
+  transform: translateY(-1px);
+}
+
+.fever-hud-btn.is-fever {
+  background: linear-gradient(180deg, rgba(245, 184, 56, 0.3) 0%, rgba(168, 96, 20, 0.42) 100%);
+  border-color: #ffe28a;
+  color: #fff4c6;
+  box-shadow: 0 0 18px rgba(245, 198, 84, 0.42);
+}
+
+.visit-banner {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, calc(100% - 24px));
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  z-index: 22;
+  border-color: #7eeeff;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56);
+}
+
+.visit-banner[hidden] {
+  display: none;
+}
+
 .collect-btn {
   position: relative;
   overflow: hidden;
@@ -977,6 +1025,13 @@ input:focus-visible {
   }
   .square-btn[data-toggle-fullscreen] {
     display: none;
+  }
+  .fever-hud-btn {
+    display: none;
+  }
+  .visit-banner {
+    top: calc(84px + env(safe-area-inset-top, 0px));
+    padding: 7px 10px;
   }
   .gauge-strip {
     grid-column: 1 / -1;

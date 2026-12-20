@@ -4,6 +4,7 @@ import type {
   BunkerEventKind,
   BunkerFloorState,
   CrewMemberState,
+  CrewSynergyState,
   FloorId,
   UndergroundFloorId,
 } from "./types";
@@ -85,6 +86,7 @@ interface ActiveEventBubble {
   y: number;
   label: string;
   rewardText: string;
+  spawnedAt: number;
   expiresAt: number;
 }
 
@@ -124,6 +126,7 @@ export interface BunkerCanvasCallbacks {
   onClickBoss: (hits: number) => void;
   onClickGacha: () => void;
   onGreetVip: (vipId: string, fromInvite: boolean, x: number, y: number) => void;
+  onElevatorArrive?: () => void;
 }
 
 export type VisualTier = 1 | 2 | 3;
@@ -219,6 +222,11 @@ export class BunkerCanvas {
   private hoveredFloor: FloorId | null = null;
   private totalTokens = 1_000_000;
   private overclockMult = 1.0;
+  private advisorVipId = "";
+  private feverActive = false;
+  private isVisiting = false;
+  private nightOwlActive = false;
+  private synergies: CrewSynergyState[] = [];
 
   // Smooth vertical Fallout Shelter camera (edge-to-edge active bunker framing: SHAFT_X..ROOM_X+ROOM_W)
   private zoom = 1.0;
@@ -384,12 +392,27 @@ export class BunkerCanvas {
     vips: AiVipState[],
     totalTokens: number,
     overclockMult: number,
+    extra?: {
+      advisorVipId?: string;
+      feverActive?: boolean;
+      synergies?: CrewSynergyState[];
+      isVisiting?: boolean;
+      nightOwlActive?: boolean;
+    },
   ): void {
-    const hadPrev = this.floors.length > 0;
+    const hadPrev = this.floors.length > 0 && !this.isVisiting && !extra?.isVisiting;
     this.floors = floors;
     this.vipsCatalog = vips;
     this.totalTokens = totalTokens;
     this.overclockMult = overclockMult;
+    this.advisorVipId = extra?.advisorVipId ?? "";
+    this.feverActive = Boolean(extra?.feverActive);
+    this.synergies = extra?.synergies ?? [];
+    this.isVisiting = Boolean(extra?.isVisiting);
+    this.nightOwlActive = Boolean(extra?.nightOwlActive);
+    if (this.isVisiting) {
+      this.events = [];
+    }
 
     for (const f of floors) {
       if (!f.unlocked) continue;
@@ -403,6 +426,21 @@ export class BunkerCanvas {
 
     const unlocked = UNDERGROUND_FLOORS.filter((id) => this.isFloorUnlocked(id));
     this.residents.syncCrew(crew, unlocked, FLOOR_BASELINES);
+  }
+
+  getCanvasElement(): HTMLCanvasElement {
+    return this.canvas;
+  }
+
+  triggerCrisisSurge(): void {
+    this.shakeMag = Math.max(this.shakeMag, 5.2);
+    const unlocked = UNDERGROUND_FLOORS.filter((id) => this.isFloorUnlocked(id));
+    for (const fid of unlocked.slice(0, 4)) {
+      this.triggerFloorMorph(fid, "#ffd866");
+    }
+    for (let k = 0; k < 4; k += 1) {
+      this.spawnRandomEvent(true);
+    }
   }
 
   setSelectedFloor(floorId: FloorId | null): void {
@@ -813,6 +851,7 @@ export class BunkerCanvas {
         // Subtle spring-damped arrival settle when brass cage locks into floor landing
         this.elevatorBounceVel = Math.sign(this.elevatorVel || 1) * 32;
         this.elevatorWasMoving = false;
+        this.callbacks.onElevatorArrive?.();
       }
       this.elevatorVel *= Math.max(0, 1 - dt * 10);
       this.elevatorWait -= dt;
@@ -1002,37 +1041,55 @@ export class BunkerCanvas {
     }
 
     this.events = this.events.filter((ev) => ev.expiresAt > this.tick);
-    if (this.tick >= this.nextEventAt && this.events.length < 2) {
-      this.spawnRandomEvent();
-      this.nextEventAt = this.tick + 11 + Math.random() * 8;
+    if (!this.isVisiting && this.advisorVipId === "luna-lab" && this.events.length > 0) {
+      const autoEv = this.events.find((ev) => this.tick - ev.spawnedAt >= 1.6);
+      if (autoEv) {
+        this.events = this.events.filter((e) => e.id !== autoEv.id);
+        this.spawnBurst(autoEv.x, autoEv.y, "#ff5c7c", 18);
+        this.callbacks.onTriggerEvent(autoEv.kind, autoEv.x, autoEv.y);
+      }
+    }
+    if (!this.isVisiting && this.tick >= this.nextEventAt && this.events.length < (this.feverActive ? 4 : 2)) {
+      this.spawnRandomEvent(this.feverActive);
+      this.nextEventAt = this.tick + (this.feverActive ? 5.5 : 11 + Math.random() * 8);
     }
 
-    if (!this.residents.activeVip && this.vipsCatalog.length > 0 && this.tick >= this.nextVipAt) {
+    if (!this.isVisiting && !this.residents.activeVip && this.vipsCatalog.length > 0 && this.tick >= this.nextVipAt) {
       this.summonAiVip(undefined, false);
       this.nextVipAt = this.tick + 46 + Math.random() * 20;
     }
   }
 
-  private spawnRandomEvent(): void {
+  private spawnRandomEvent(preferCrisis = false): void {
     const candidates: Array<{ floorId: UndergroundFloorId; kind: BunkerEventKind; x: number; y: number; label: string; rewardText: string }> = [];
     if (this.isFloorUnlocked("b1")) {
       candidates.push({ floorId: "b1", kind: "feed_coffee", x: ROOM_X + ROOM_W * 0.60, y: FLOOR_RECTS.b1.y + 150, label: "冰红茶提神", rewardText: "+2" });
     }
-    if (this.isFloorUnlocked("b2")) {
-      candidates.push({ floorId: "b2", kind: "steam_vent", x: ROOM_X + ROOM_W * 0.72, y: FLOOR_RECTS.b2.y + 165, label: "液冷泄压", rewardText: "+3" });
+    for (const coolId of ["b2", "b5", "b8"] as UndergroundFloorId[]) {
+      if (this.isFloorUnlocked(coolId)) {
+        candidates.push(
+          preferCrisis || Math.random() < 0.35
+            ? { floorId: coolId, kind: "overload_429", x: ROOM_X + ROOM_W * 0.56, y: FLOOR_RECTS[coolId].y + 172, label: "429 洪峰过载", rewardText: "+8" }
+            : { floorId: coolId, kind: "steam_vent", x: ROOM_X + ROOM_W * 0.72, y: FLOOR_RECTS[coolId].y + 165, label: "液冷泄压", rewardText: "+3" },
+        );
+      }
     }
     if (this.isFloorUnlocked("b3")) {
       candidates.push({ floorId: "b3", kind: "pet_cat", x: ROOM_X + ROOM_W * 0.88, y: FLOOR_RECTS.b3.y + 210, label: "安抚橘猫", rewardText: "+2" });
     }
     for (const deepId of ["b4", "b7", "b9"] as UndergroundFloorId[]) {
       if (this.isFloorUnlocked(deepId)) {
-        candidates.push({ floorId: deepId, kind: "mine_crystal", x: ROOM_X + ROOM_W * 0.76, y: FLOOR_RECTS[deepId].y + 185, label: "采集晶石", rewardText: "+5" });
+        candidates.push(
+          preferCrisis || Math.random() < 0.35
+            ? { floorId: deepId, kind: "crawler_mole", x: ROOM_X + ROOM_W * 0.62, y: FLOOR_RECTS[deepId].y + 218, label: "驱逐爬虫地鼠", rewardText: "+7" }
+            : { floorId: deepId, kind: "mine_crystal", x: ROOM_X + ROOM_W * 0.76, y: FLOOR_RECTS[deepId].y + 185, label: "采集晶石", rewardText: "+5" },
+        );
       }
     }
     const available = candidates.filter((c) => !this.events.some((e) => e.floorId === c.floorId));
     if (available.length === 0) return;
     const pick = available[Math.floor(Math.random() * available.length)];
-    this.events.push({ id: this.nextEventId++, ...pick, expiresAt: this.tick + 22 });
+    this.events.push({ id: this.nextEventId++, ...pick, spawnedAt: this.tick, expiresAt: this.tick + 22 });
   }
 
   private render(): void {
@@ -1347,20 +1404,63 @@ export class BunkerCanvas {
     if (surfImg) {
       ctx.drawImage(surfImg, 0, 0, WORLD_W, SURFACE_H);
     }
+
+    // Real-time Evening / Late-Night Starry Neon Veil (19:00 - 05:59 local time)
+    const hour = new Date().getHours();
+    const isNightSky = this.nightOwlActive || hour >= 19 || hour < 6;
+    if (isNightSky) {
+      ctx.save();
+      const nightGrad = ctx.createLinearGradient(0, 0, 0, SURFACE_H);
+      nightGrad.addColorStop(0, "rgba(10, 16, 36, 0.56)");
+      nightGrad.addColorStop(0.75, "rgba(18, 20, 38, 0.28)");
+      nightGrad.addColorStop(1, "rgba(18, 12, 10, 0.08)");
+      ctx.fillStyle = nightGrad;
+      ctx.fillRect(0, 0, WORLD_W, SURFACE_H);
+
+      // Subtle twinkling stars & warm streetlamp halos
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < 16; i += 1) {
+        const sx = 80 + ((i * 97) % 940);
+        const sy = 14 + ((i * 37) % 68);
+        const tw = 0.25 + 0.45 * Math.abs(Math.sin(this.tick * 1.8 + i));
+        ctx.fillStyle = `rgba(220, 240, 255, ${tw})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const lx of [390, 760, 1134]) {
+        const g = ctx.createRadialGradient(lx, 74, 8, lx, 74, 92);
+        g.addColorStop(0, "rgba(255, 204, 112, 0.24)");
+        g.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(lx, 74, 92, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Preserve native UE5 "OH! 薅乐马" glowing roof sign and layer subtle live overclock light halo only
     const surfLv = this.getFloor("surface")?.level ?? 1;
-    if (this.overclockMult >= 1.25 || surfLv >= 3) {
+    if (this.overclockMult >= 1.25 || surfLv >= 3 || this.feverActive) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      const pulse = 0.14 + 0.08 * Math.sin(this.tick * 3.0);
+      const pulse = 0.16 + 0.09 * Math.sin(this.tick * (this.feverActive ? 6.0 : 3.0));
       const sx = 1134;
       const sy = 52;
-      const g = ctx.createRadialGradient(sx, sy, 12, sx, sy, 98);
-      g.addColorStop(0, this.overclockMult >= 1.75 ? `rgba(92, 230, 255, ${pulse})` : `rgba(255, 214, 128, ${pulse})`);
+      const g = ctx.createRadialGradient(sx, sy, 12, sx, sy, 104);
+      g.addColorStop(
+        0,
+        this.feverActive
+          ? `rgba(255, 212, 92, ${pulse * 1.35})`
+          : this.overclockMult >= 1.75
+            ? `rgba(92, 230, 255, ${pulse})`
+            : `rgba(255, 214, 128, ${pulse})`,
+      );
       g.addColorStop(1, "rgba(0, 0, 0, 0)");
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(sx, sy, 98, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 104, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -1465,16 +1565,33 @@ export class BunkerCanvas {
     // 3. Tier-aware volumetric god-rays, kinetic VFX & prestige architectural lighting
     this.drawFloorKineticLighting(ctx, id, r, level, visualTier, floor?.equippedChipIds.length ?? 0);
 
+    // 3b. B1 Chief Resident AI Advisor standing beside Cow Boss's executive desk!
+    if (id === "b1" && this.advisorVipId) {
+      const adv = this.vipsCatalog.find((v) => v.id === this.advisorVipId);
+      if (adv) {
+        this.residents.drawStandingAdvisor(ctx, adv, r.baselineY, this.tick);
+      }
+    }
+
     // 4. Independent Living 3A Horse Crew patrolling this floor (true silhouette shadows + room-mood multiply lighting!)
     for (const res of this.residents.list) {
       if (res.phase !== "riding" && res.floorId === id) {
         this.residents.drawResident(ctx, res, this.tick);
       }
     }
+    this.residents.drawSynergyBanter(ctx, id, this.synergies, this.tick);
 
     // 5. Active Official AI Squad VIP visiting this floor!
     if (this.residents.activeVip && this.residents.activeVip.floorId === id) {
       this.residents.drawActiveVip(ctx, this.tick);
+    }
+
+    // 5b. 2x Fever Golden Overdrive room rim shimmer!
+    if (this.feverActive) {
+      const fp = 0.32 + 0.22 * Math.sin(this.tick * 6.5 + r.y * 0.01);
+      ctx.strokeStyle = `rgba(255, 206, 86, ${fp})`;
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6);
     }
 
     // 6. Floor HUD plaque & selection frame
@@ -2063,6 +2180,26 @@ export class BunkerCanvas {
       ctx.lineTo(cx - 7, cy - 1);
       ctx.closePath();
       ctx.stroke();
+    } else if (kind === "overload_429") {
+      ctx.strokeStyle = "#ff7878";
+      ctx.beginPath();
+      ctx.moveTo(cx + 2, cy - 9);
+      ctx.lineTo(cx - 5, cy + 1);
+      ctx.lineTo(cx + 1, cy + 1);
+      ctx.lineTo(cx - 2, cy + 9);
+      ctx.lineTo(cx + 6, cy - 1);
+      ctx.lineTo(cx, cy - 1);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (kind === "crawler_mole") {
+      ctx.strokeStyle = "#8ef0ff";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+      ctx.moveTo(cx - 9, cy - 4);
+      ctx.lineTo(cx - 5, cy - 2);
+      ctx.moveTo(cx + 9, cy - 4);
+      ctx.lineTo(cx + 5, cy - 2);
+      ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.moveTo(cx - 7, cy + 1);
@@ -2110,19 +2247,20 @@ export class BunkerCanvas {
   private drawEventBubbles(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     for (const ev of this.events) {
-      const bob = Math.sin(this.tick * 4.8 + ev.id) * 4;
+      const isCrisis = ev.kind === "overload_429" || ev.kind === "crawler_mole";
+      const bob = Math.sin(this.tick * (isCrisis ? 7.2 : 4.8) + ev.id) * 4;
       const y = ev.y + bob;
-      const pulseR = 28 + Math.sin(this.tick * 5.2) * 4;
-      ctx.fillStyle = "rgba(245, 206, 125, 0.22)";
+      const pulseR = 28 + Math.sin(this.tick * (isCrisis ? 8.5 : 5.2)) * 5;
+      ctx.fillStyle = isCrisis ? "rgba(255, 92, 92, 0.28)" : "rgba(245, 206, 125, 0.22)";
       ctx.beginPath();
       ctx.arc(ev.x, y, pulseR, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = "rgba(30, 21, 15, 0.94)";
+      ctx.fillStyle = isCrisis ? "rgba(42, 16, 16, 0.95)" : "rgba(30, 21, 15, 0.94)";
       ctx.beginPath();
       ctx.arc(ev.x, y, 22, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#f2c66d";
+      ctx.strokeStyle = isCrisis ? "#ff7878" : "#f2c66d";
       ctx.lineWidth = 2.2;
       ctx.stroke();
 

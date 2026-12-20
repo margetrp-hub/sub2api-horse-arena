@@ -1,4 +1,4 @@
-import type { AiVipState, CrewMemberState, UndergroundFloorId } from "./types";
+import type { AiVipState, CrewMemberState, CrewSynergyState, UndergroundFloorId } from "./types";
 
 export type RoomMood = "warm" | "cool" | "cavern";
 
@@ -559,6 +559,95 @@ export class BunkerResidentManager {
       ctx.fillText(line2, 0, topY + 30);
     }
 
+    ctx.restore();
+  }
+
+  drawStandingAdvisor(ctx: CanvasRenderingContext2D, vip: AiVipState, baselineY: number, tick: number): void {
+    if (!this.vipSet) return;
+    const x = 672;
+    const y = baselineY;
+    const sx = vip.spriteIndex * VIP_CELL_W;
+    const bob = Math.sin(tick * 2.3) * 0.7;
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Subtle royal-gold advisor floor aura
+    ctx.strokeStyle = "rgba(245, 206, 125, 0.48)";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 38, 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    this.drawGroundedSprite(
+      ctx,
+      this.vipSet,
+      "warm",
+      sx,
+      0,
+      VIP_CELL_W,
+      VIP_CELL_H,
+      VIP_DRAW_W * 0.92,
+      VIP_DRAW_H * 0.92,
+      VIP_FOOT_RATIO,
+      1,
+      1.0 + Math.sin(tick * 2.2) * 0.01,
+      bob,
+      true,
+    );
+
+    const tag = `首席顾问 ${vip.name}`;
+    ctx.font = "600 11px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+    const tw = ctx.measureText(tag).width + 16;
+    const ty = -VIP_DRAW_H * 0.92 - 20;
+    ctx.fillStyle = "rgba(28, 19, 12, 0.92)";
+    ctx.beginPath();
+    ctx.roundRect(-tw / 2, ty, tw, 19, 5);
+    ctx.fill();
+    ctx.strokeStyle = vip.accentColor;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = "#ffe59c";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tag, 0, ty + 10);
+
+    ctx.restore();
+  }
+
+  drawSynergyBanter(
+    ctx: CanvasRenderingContext2D,
+    floorId: UndergroundFloorId,
+    synergies: CrewSynergyState[],
+    tick: number,
+  ): void {
+    const active = synergies.find((s) => s.active && s.activeFloor === floorId);
+    if (!active) return;
+    // Show banter bubble for 3.6s every 9s cycle
+    const cycle = tick % 9.0;
+    if (cycle > 3.6) return;
+    const speakerIdx = Math.floor(tick / 9.0) % 2;
+    const speakerId = active.crewIds[speakerIdx];
+    const res = this.list.find((r) => r.id === speakerId && r.floorId === floorId && r.phase !== "riding");
+    if (!res) return;
+
+    const line = active.banter[speakerIdx];
+    ctx.save();
+    ctx.font = "500 11px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+    const bw = ctx.measureText(line).width + 18;
+    const bx = res.x - bw / 2;
+    const by = res.y - DRAW_H - 42;
+    ctx.fillStyle = "rgba(32, 22, 15, 0.92)";
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, 20, 6);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(92, 230, 255, 0.68)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = "#c8f7ff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(line, res.x, by + 10.5);
     ctx.restore();
   }
 }

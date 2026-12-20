@@ -470,7 +470,14 @@ export function createApp(
           return;
         }
         if (req.method === "GET" && (normalizedPath === "/api/engagement" || normalizedPath === "/api/bunker")) {
-          jsonResponse(res, 200, { success: true, data: engagement.getView(actorKey, actorName) });
+          const stTokens = Number(url.searchParams.get("stationTokens") || 0);
+          jsonResponse(res, 200, { success: true, data: engagement.getView(actorKey, actorName, new Date(), stTokens) });
+          return;
+        }
+        if (req.method === "GET" && normalizedPath === "/api/bunker/visit") {
+          const targetUserId = url.searchParams.get("targetUserId") || "";
+          const targetName = url.searchParams.get("targetName") || "";
+          jsonResponse(res, 200, { success: true, data: engagement.getNeighborBunker(actorKey, targetUserId, targetName) });
           return;
         }
         if (req.method === "POST") {
@@ -572,6 +579,38 @@ export function createApp(
           }
           if (normalizedPath === "/api/bunker/relic/upgrade") {
             jsonResponse(res, 200, { success: true, data: engagement.upgradeRelic(actorKey, body?.relicId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/stress-test") {
+            jsonResponse(res, 200, { success: true, data: engagement.startStressTest(actorKey, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/vip/gift") {
+            jsonResponse(res, 200, { success: true, data: engagement.giftAiVip(actorKey, body?.vipId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/vip/advisor") {
+            jsonResponse(res, 200, { success: true, data: engagement.setAdvisorVip(actorKey, body?.vipId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/chip/forge") {
+            jsonResponse(res, 200, { success: true, data: engagement.forgeChip(actorKey, body?.chipId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/alchemy/brew") {
+            jsonResponse(res, 200, { success: true, data: engagement.brewAlchemy(actorKey, body, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/visit/help") {
+            jsonResponse(res, 200, { success: true, data: engagement.helpNeighbor(actorKey, body?.targetUserId, body?.targetName, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/wonder/contribute") {
+            jsonResponse(res, 200, { success: true, data: engagement.contributeWonder(actorKey, body?.stationTokens, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/wonder/claim") {
+            jsonResponse(res, 200, { success: true, data: engagement.claimWonderTier(actorKey, body?.tier, body?.stationTokens, actorName) });
             return;
           }
         }

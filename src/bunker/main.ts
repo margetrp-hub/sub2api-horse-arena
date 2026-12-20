@@ -8,22 +8,24 @@ import {
 import { buildStationMilestones, computeOverclock } from "./catalog";
 import { BunkerGatewayClient } from "./gatewayClient";
 import { uiIcon } from "./icons";
+import { renderBunkerPosterDataUrl } from "./posterExport";
 import { BunkerSoundEngine } from "./sound";
 import type {
   BunkerAppData,
   BunkerRankingSnapshot,
   FloorId,
   GachaRewardItem,
+  NeighborBunkerSnapshot,
   RankingPeriod,
   UndergroundFloorId,
 } from "./types";
 
 type ActivePanel = "none" | "build" | "crew" | "gacha" | "ranking" | "quests" | "codex";
-type BuildTab = "floors" | "tech" | "prestige";
-type CrewTab = "roster" | "vips" | "expeditions";
-type RankTab = "tokens" | "bunker" | "milestones";
+type BuildTab = "floors" | "tech" | "alchemy" | "prestige";
+type CrewTab = "roster" | "synergies" | "vips" | "expeditions";
+type RankTab = "tokens" | "bunker" | "wonder" | "milestones";
 type QuestTab = "daily" | "season" | "achievements";
-type CodexTab = "overclock" | "chips" | "collection";
+type CodexTab = "overclock" | "chips" | "collection" | "poster";
 
 const MODE_LABELS: Record<string, string> = {
   "sub2api-embedded": "Sub2API 实时",
@@ -137,6 +139,9 @@ class BunkerGameApp {
   private tutorialStep = -1;
   private displayedPoints = -1;
   private pointsAnimRaf = 0;
+  private visitingNeighbor: NeighborBunkerSnapshot | null = null;
+  private alchemyParams = { temp: "balanced", context: "128k", batch: "steady" };
+  private posterDataUrl = "";
   private readonly isEmbedded = new URLSearchParams(window.location.search).get("embed") === "1" || window.self !== window.top;
 
   constructor(private readonly root: HTMLElement) {
@@ -185,6 +190,10 @@ class BunkerGameApp {
           </div>
 
           <div class="hud-group">
+            <button type="button" class="brass-panel fever-hud-btn" data-stress-btn title="拉闸开启压力测试（10 分钟全堡 2x Fever 超频）">
+              ${uiIcon("flame", 14)}
+              <span data-stress-label>压测 2x</span>
+            </button>
             <button type="button" class="collect-btn" data-collect-idle disabled>
               ${uiIcon("crate", 15)}
               <span data-collect-label>暂无离线产出</span>
@@ -205,6 +214,7 @@ class BunkerGameApp {
         </header>
 
         <aside class="brass-panel floor-inspector" data-floor-inspector hidden></aside>
+        <div class="brass-panel visit-banner" data-visit-banner hidden></div>
 
         <div class="brass-panel mobile-zoom-fab" role="group" aria-label="手机端视角缩放">
           <button type="button" class="zoom-btn" data-zoom="-" aria-label="缩小">${uiIcon("zoomOut", 14)}</button>
@@ -288,8 +298,15 @@ class BunkerGameApp {
     this.canvas = new BunkerCanvas(host, {
       onSelectFloor: (floorId) => {
         this.sound.playClick();
+        if (floorId === "b2" || floorId === "b5" || floorId === "b8") this.sound.setAmbientTheme("cool");
+        else if (floorId === "b4" || floorId === "b7" || floorId === "b9") this.sound.setAmbientTheme("cavern");
+        else this.sound.setAmbientTheme("warm");
+        if (this.visitingNeighbor) return;
         this.selectedFloor = floorId;
         this.renderInspector();
+      },
+      onElevatorArrive: () => {
+        this.sound.playElevatorDing();
       },
       onTriggerEvent: (kind, x, y) => {
         if (kind === "pet_cat") this.sound.playMeow();
@@ -300,9 +317,10 @@ class BunkerGameApp {
           this.appData = res.data;
           this.syncCanvas();
           this.updateHud();
-          const suffix = res.awarded > 0 ? `${res.critical ? "暴击 x2 " : ""}+${res.awarded}` : "已达上限";
+          const drop = res.extraDrop ? ` ${res.extraDrop}` : "";
+          const suffix = res.awarded > 0 ? `${res.critical ? "暴击 x2 " : ""}+${res.awarded}${drop}` : "已达上限";
           this.canvas.spawnFloater(x, y, `${res.label} ${suffix}`, res.critical ? "#ffd866" : "#ffe27a");
-          this.showToast(res.awarded > 0 ? `${res.critical ? "超频暴击 x2 " : ""}${res.label}，获得 ${res.awarded} 积分` : "今日事件奖励已领满");
+          this.showToast(res.awarded > 0 ? `${res.critical ? "超频暴击 x2 " : ""}${res.label}，获得 ${res.awarded} 积分${res.extraDrop ? `与 ${res.extraDrop}` : ""}` : "今日事件奖励已领满");
         });
       },
       onClickBoss: (hits) => {
@@ -388,6 +406,10 @@ class BunkerGameApp {
       this.sound.playClick();
       this.closePanel();
       this.startTutorial(0);
+    });
+
+    this.root.querySelector<HTMLButtonElement>("[data-stress-btn]")?.addEventListener("click", () => {
+      void this.handleStartStressTest();
     });
 
     this.root.querySelector<HTMLButtonElement>("[data-toggle-fullscreen]")?.addEventListener("click", () => {
@@ -476,6 +498,8 @@ class BunkerGameApp {
       spawnEvent: () => this.canvas.forceSpawnEvent(),
       spawnVip: (vipId?: string, floorId?: UndergroundFloorId) => this.canvas.summonAiVip(vipId, false, floorId),
       setCamera: (camX: number, camY: number, zoom = 1.0) => this.canvas.setCameraInstant(camX, camY, zoom),
+      visitNeighbor: (uid: string, name = "") => this.enterVisitMode(uid, name),
+      exitVisit: () => this.exitVisitMode(),
       previewFloorLevels: (overrides: Record<string, number>) => {
         if (!this.appData || this.gateway.getCapabilities().live) return;
         this.appData.bunker.floors = this.appData.bunker.floors.map((f) => {
@@ -499,12 +523,21 @@ class BunkerGameApp {
       if (!document.hidden) void this.refreshRankingOnly();
     }, 30000);
     window.setInterval(() => {
-      if (!document.hidden && this.activePanel === "crew" && this.crewTab === "expeditions" && this.appData && this.appData.bunker.expeditions.active.length > 0) {
-        void this.gateway.fetchBunker().then((d) => {
-          this.appData = d;
+      if (!document.hidden && this.appData) {
+        const fv = this.appData.bunker.fever;
+        if (fv.active && fv.until > Date.now()) {
+          fv.remainingSec = Math.max(0, Math.ceil((fv.until - Date.now()) / 1000));
           this.updateHud();
-          if (this.activePanel === "crew" && this.crewTab === "expeditions") this.renderPanel();
-        });
+        } else if (fv.active && fv.until <= Date.now()) {
+          void this.refreshAll();
+        }
+        if (this.activePanel === "crew" && this.crewTab === "expeditions" && this.appData.bunker.expeditions.active.length > 0) {
+          void this.gateway.fetchBunker().then((d) => {
+            this.appData = d;
+            this.updateHud();
+            if (this.activePanel === "crew" && this.crewTab === "expeditions") this.renderPanel();
+          });
+        }
       }
     }, 1000);
   }
@@ -544,13 +577,116 @@ class BunkerGameApp {
   private syncCanvas(): void {
     if (!this.appData) return;
     const oc = this.getOverclock();
+    if (this.visitingNeighbor) {
+      const nb = this.visitingNeighbor;
+      this.canvas.setState(nb.floors, nb.crew, nb.vips, this.ranking?.totalTokens ?? 1_000_000, 1.5, {
+        advisorVipId: nb.advisorVipId,
+        feverActive: false,
+        synergies: [],
+        isVisiting: true,
+        nightOwlActive: this.appData.bunker.nightOwlActive,
+      });
+      return;
+    }
     this.canvas.setState(
       this.appData.bunker.floors,
       this.appData.bunker.crew,
       this.appData.bunker.vips,
       this.ranking?.totalTokens ?? 1_000_000,
       oc.totalMultiplier,
+      {
+        advisorVipId: this.appData.bunker.advisorVipId,
+        feverActive: this.appData.bunker.fever.active,
+        synergies: this.appData.bunker.synergies,
+        isVisiting: false,
+        nightOwlActive: this.appData.bunker.nightOwlActive,
+      },
     );
+  }
+
+  private async handleStartStressTest(): Promise<void> {
+    if (this.busyAction) return;
+    this.busyAction = true;
+    try {
+      const res = await this.gateway.startStressTest();
+      this.appData = res.data;
+      this.syncCanvas();
+      this.updateHud();
+      if (this.activePanel !== "none") this.renderPanel();
+      if (res.ok) {
+        this.sound.playFever();
+        this.canvas.triggerCrisisSurge();
+      }
+      this.showToast(res.message);
+    } finally {
+      this.busyAction = false;
+    }
+  }
+
+  private async enterVisitMode(targetUserId: number | string, targetName = ""): Promise<void> {
+    const res = await this.gateway.fetchNeighborBunker(targetUserId, targetName);
+    if (!res.ok || !res.neighbor) {
+      this.showToast(res.message || "无法串门该地堡");
+      return;
+    }
+    this.visitingNeighbor = res.neighbor;
+    this.selectedFloor = null;
+    this.canvas.setSelectedFloor(null);
+    this.renderInspector();
+    this.closePanel();
+    this.syncCanvas();
+    this.canvas.resetCamera();
+    this.renderVisitBanner();
+    this.sound.playElevatorDing();
+    this.showToast(`已乘黄铜电梯抵达「${res.neighbor.name}」的地下算力地堡`);
+  }
+
+  private exitVisitMode(): void {
+    this.visitingNeighbor = null;
+    this.renderVisitBanner();
+    this.syncCanvas();
+    this.canvas.resetCamera();
+    this.showToast("已返回自家算力地堡");
+  }
+
+  private renderVisitBanner(): void {
+    const el = this.root.querySelector<HTMLElement>("[data-visit-banner]");
+    if (!el) return;
+    const nb = this.visitingNeighbor;
+    if (!nb) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    const canHelp = !nb.helpedToday && nb.helpsRemainingToday > 0;
+    el.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="floor-code">串门参观</span>
+        <strong>${esc(nb.name)}</strong>
+        <span style="font-size:var(--fs-sm);color:var(--ui-text-secondary)">${esc(nb.eraTitle)}  深度 ${esc(nb.deepestCode)}  繁荣 ${nb.prosperity}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button type="button" class="action-btn is-gold" style="height:30px;font-size:12px" data-visit-help ${canHelp ? "" : "disabled"}>
+          ${uiIcon("coffee", 13)}
+          <span>${nb.helpedToday ? "今日已投喂" : nb.helpsRemainingToday > 0 ? `投喂补给 (余${nb.helpsRemainingToday}次)` : "今日互助已满"}</span>
+        </button>
+        <button type="button" class="action-btn is-ghost" style="height:30px;font-size:12px" data-visit-exit>返回自家</button>
+      </div>
+    `;
+    el.querySelector("[data-visit-exit]")?.addEventListener("click", () => this.exitVisitMode());
+    el.querySelector("[data-visit-help]")?.addEventListener("click", () => {
+      void this.gateway.helpNeighbor(nb.targetUserId, nb.name).then((res) => {
+        this.appData = res.data;
+        if (res.neighbor) this.visitingNeighbor = res.neighbor;
+        if (res.ok) {
+          this.sound.playCoin();
+          this.canvas.celebrateFloor("b1", "邻里互助补给送达", "#57d68d");
+        }
+        this.updateHud();
+        this.renderVisitBanner();
+        this.showToast(res.message);
+      });
+    });
   }
 
   private updateHud(): void {
@@ -578,6 +714,17 @@ class BunkerGameApp {
     setText("[data-stat-yield]", `+${boostedYield}/时`);
     setText("[data-stat-codex]", `+${b?.codex.permanentBonusPct ?? 0}%`);
     setText("[data-stat-season]", b ? `Lv.${b.season.level}/${b.season.maxLevel}` : "Lv.0/30");
+
+    const stressBtn = this.root.querySelector<HTMLButtonElement>("[data-stress-btn]");
+    const stressLabel = this.root.querySelector<HTMLElement>("[data-stress-label]");
+    if (stressBtn && stressLabel && b) {
+      stressBtn.classList.toggle("is-fever", b.fever.active);
+      if (b.fever.active) {
+        stressLabel.textContent = `Fever 2x ${fmtDuration(b.fever.remainingSec)}`;
+      } else {
+        stressLabel.textContent = b.fever.freeAvailable ? "压测 2x (免费)" : `压测 2x (${b.fever.nextCost})`;
+      }
+    }
 
     const collectBtn = this.root.querySelector<HTMLButtonElement>("[data-collect-idle]");
     const collectLabel = this.root.querySelector<HTMLElement>("[data-collect-label]");
@@ -885,22 +1032,39 @@ class BunkerGameApp {
   }
 
   private renderBuildPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
-    titleEl.innerHTML = `${uiIcon("pickaxe", 16)}<span>地堡蓝图与纪元飞升</span>`;
+    titleEl.innerHTML = `${uiIcon("pickaxe", 16)}<span>地堡蓝图、炼丹工坊与纪元飞升</span>`;
     const pr = data.bunker.prestige;
+    const fv = data.bunker.fever;
+    const al = data.bunker.alchemy;
     const pPct = Math.min(100, Math.round((data.bunker.prosperity / Math.max(1, pr.reqProsperity)) * 100));
 
     bodyEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tab-strip">
           <button type="button" class="action-btn ${this.buildTab === "floors" ? "is-gold" : "is-ghost"}" data-btab="floors">${uiIcon("layers", 14)}<span>楼层 B1~B10</span></button>
-          <button type="button" class="action-btn ${this.buildTab === "tech" ? "is-gold" : "is-ghost"}" data-btab="tech">${uiIcon("flask", 14)}<span>地堡科技树</span></button>
+          <button type="button" class="action-btn ${this.buildTab === "tech" ? "is-gold" : "is-ghost"}" data-btab="tech">${uiIcon("flask", 14)}<span>科技树</span></button>
+          <button type="button" class="action-btn ${this.buildTab === "alchemy" ? "is-gold" : "is-ghost"}" data-btab="alchemy">${uiIcon("flame", 14)}<span>炼丹炉 (${al.discoveredCount}/${al.totalRecipes})</span></button>
           <button type="button" class="action-btn ${this.buildTab === "prestige" ? "is-gold" : "is-ghost"}" data-btab="prestige">${uiIcon("spark", 14)}<span>纪元飞升 (星核 ${pr.starCores})</span></button>
         </div>
         <span style="font-size:var(--fs-sm);color:var(--ui-accent-gold);font-weight:600">可用 ${data.points} ${esc(data.pointsLabel)}</span>
       </div>
       ${
         this.buildTab === "floors"
-          ? `<div class="grouped-list">
+          ? `<div class="grouped-list" style="margin-bottom:8px">
+              <div class="grouped-row ${fv.active ? "is-highlight" : ""}">
+                <div>
+                  <div class="row-title">
+                    <span class="floor-code">${fv.active ? "2x Fever 暴走中" : "极限压力测试"}</span>
+                    <span>${fv.active ? `剩余 ${fmtDuration(fv.remainingSec)} 全堡产速与事件奖励翻倍` : "主动拉闸涌现 429 过载与爬虫危机，立即激活 10 分钟 2x Fever"}</span>
+                  </div>
+                  <div class="row-meta">不在线零惩罚；每次开启立得 +20 积分与 +50 赛季经验${data.bunker.nightOwlActive ? "  当前深夜修仙补贴 +15% 生效中" : ""}</div>
+                </div>
+                <button type="button" class="action-btn is-gold" data-modal-stress ${!fv.freeAvailable && data.points < fv.nextCost ? "disabled" : ""}>
+                  ${uiIcon("flame", 14)}<span>${fv.freeAvailable ? "免费拉闸 2x" : `拉闸 (${fv.nextCost})`}</span>
+                </button>
+              </div>
+            </div>
+            <div class="grouped-list">
               ${data.bunker.floors
                 .map((f) => {
                   const btnHtml = !f.unlocked
@@ -950,6 +1114,60 @@ class BunkerGameApp {
                   })
                   .join("")}
               </div>`
+            : this.buildTab === "alchemy"
+              ? `<div class="grouped-list">
+                  <div class="grouped-row is-highlight">
+                    <div style="flex:1;min-width:0">
+                      <div class="row-title">
+                        <span class="floor-code">B6 琥珀调参炼丹炉</span>
+                        <span>今日已炼 ${al.brewsToday}/${al.maxDailyBrews} 炉（每解锁 1 种新丹药永久 +2% 全堡产速）</span>
+                      </div>
+                      <div class="row-meta" style="margin-top:4px">
+                        ${al.activeBuffPct > 0 ? `当前炼丹炉增益生效中：全堡产速 +${al.activeBuffPct}%` : "拨动下方三组超参旋钮开炉炼丹，可炼出满血权重金丹、增益芯片或爆笑废丹图鉴"}
+                      </div>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                        <label style="font-size:12px;color:var(--ui-text-secondary)">温度
+                          <select class="slot-select" data-alch-temp>
+                            <option value="strict" ${this.alchemyParams.temp === "strict" ? "selected" : ""}>严谨 0.2</option>
+                            <option value="balanced" ${this.alchemyParams.temp === "balanced" ? "selected" : ""}>均衡 0.7</option>
+                            <option value="wild" ${this.alchemyParams.temp === "wild" ? "selected" : ""}>狂野 1.2</option>
+                          </select>
+                        </label>
+                        <label style="font-size:12px;color:var(--ui-text-secondary)">上下文
+                          <select class="slot-select" data-alch-ctx>
+                            <option value="32k" ${this.alchemyParams.context === "32k" ? "selected" : ""}>32K 极速</option>
+                            <option value="128k" ${this.alchemyParams.context === "128k" ? "selected" : ""}>128K 均衡</option>
+                            <option value="2m" ${this.alchemyParams.context === "2m" ? "selected" : ""}>2M 超长</option>
+                          </select>
+                        </label>
+                        <label style="font-size:12px;color:var(--ui-text-secondary)">并发
+                          <select class="slot-select" data-alch-batch>
+                            <option value="steady" ${this.alchemyParams.batch === "steady" ? "selected" : ""}>稳健批次</option>
+                            <option value="overclock" ${this.alchemyParams.batch === "overclock" ? "selected" : ""}>满血超频</option>
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+                    <button type="button" class="action-btn is-gold" data-do-brew ${al.brewsToday >= al.maxDailyBrews || (!al.freeAvailable && data.points < al.nextCost) ? "disabled" : ""}>
+                      ${uiIcon("flame", 14)}<span>${al.brewsToday >= al.maxDailyBrews ? "今日已满" : al.freeAvailable ? "免费开炉" : `开炉 (${al.nextCost})`}</span>
+                    </button>
+                  </div>
+                  ${al.recipes
+                    .map(
+                      (rc) => `
+                      <div class="grouped-row">
+                        <div>
+                          <div class="row-title">
+                            <span class="rarity-tag rarity-${rc.rarity}">${rc.rarity}</span>
+                            <span>${rc.discovered ? esc(rc.name) : "未知神秘丹方"}</span>
+                            <span style="font-size:11px;color:${rc.discovered ? "var(--ui-state-ok)" : "var(--ui-text-secondary)"}">${rc.discovered ? `已炼出 ${rc.count} 次 (+2% 永久)` : "待开炉解锁"}</span>
+                          </div>
+                          <div class="row-meta">${rc.discovered ? `${esc(rc.flavor)}  效果：${esc(rc.summary)}` : "尝试切换不同温度与上下文组合探索此丹方"}</div>
+                        </div>
+                      </div>`,
+                    )
+                    .join("")}
+                </div>`
             : `<div class="grouped-list">
                 <div class="grouped-row is-highlight">
                   <div style="flex:1;min-width:0">
@@ -995,6 +1213,29 @@ class BunkerGameApp {
       btn.addEventListener("click", () => {
         this.buildTab = btn.dataset.btab as BuildTab;
         this.renderPanel();
+      });
+    });
+    bodyEl.querySelector("[data-modal-stress]")?.addEventListener("click", () => void this.handleStartStressTest());
+    bodyEl.querySelector<HTMLSelectElement>("[data-alch-temp]")?.addEventListener("change", (e) => {
+      this.alchemyParams.temp = (e.currentTarget as HTMLSelectElement).value;
+    });
+    bodyEl.querySelector<HTMLSelectElement>("[data-alch-ctx]")?.addEventListener("change", (e) => {
+      this.alchemyParams.context = (e.currentTarget as HTMLSelectElement).value;
+    });
+    bodyEl.querySelector<HTMLSelectElement>("[data-alch-batch]")?.addEventListener("change", (e) => {
+      this.alchemyParams.batch = (e.currentTarget as HTMLSelectElement).value;
+    });
+    bodyEl.querySelector("[data-do-brew]")?.addEventListener("click", () => {
+      void this.gateway.brewAlchemy(this.alchemyParams).then((res) => {
+        this.appData = res.data;
+        if (res.ok) {
+          this.sound.playAlchemy();
+          if (res.isOom) this.canvas.celebrateFloor("b2", "显存炸炉焦香四溢", "#ff9e5c");
+        }
+        this.syncCanvas();
+        this.updateHud();
+        this.renderPanel();
+        this.showToast(res.message);
       });
     });
     bodyEl.querySelectorAll<HTMLElement>("[data-m-focus]").forEach((el) => {
@@ -1053,20 +1294,23 @@ class BunkerGameApp {
   }
 
   private renderCrewPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
-    titleEl.innerHTML = `${uiIcon("crew", 16)}<span>马团编制、AI 天团与地心远征</span>`;
+    titleEl.innerHTML = `${uiIcon("crew", 16)}<span>马团搭档羁绊、AI 天团驻场与远征</span>`;
     const unlockedFloors = data.bunker.floors.filter((f) => f.unlocked && f.id !== "surface");
-    const activeBuff = data.bunker.activeVipBuffPct > 0 ? `生效中：+${data.bunker.activeVipBuffPct}%` : "暂无访客增益";
+    const advObj = data.bunker.vips.find((v) => v.id === data.bunker.advisorVipId);
+    const activeBuff = advObj ? `B1 首席顾问：${advObj.name}` : data.bunker.activeVipBuffPct > 0 ? `生效中：+${data.bunker.activeVipBuffPct}%` : "可签约 AI 顾问";
     const exp = data.bunker.expeditions;
     const idleCrew = data.bunker.crew.filter((c) => c.owned && !c.onExpedition);
+    const activeSynCount = data.bunker.synergies.filter((s) => s.active).length;
 
     bodyEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tab-strip">
           <button type="button" class="action-btn ${this.crewTab === "roster" ? "is-gold" : "is-ghost"}" data-ctab="roster">${uiIcon("crew", 14)}<span>小马派驻 (${data.bunker.codex.crewCollected}/${data.bunker.codex.crewTotal})</span></button>
-          <button type="button" class="action-btn ${this.crewTab === "vips" ? "is-gold" : "is-ghost"}" data-ctab="vips">${uiIcon("spark", 14)}<span>AI 天团串门 (${data.bunker.vipInvites})</span></button>
+          <button type="button" class="action-btn ${this.crewTab === "synergies" ? "is-gold" : "is-ghost"}" data-ctab="synergies">${uiIcon("heart", 14)}<span>双马羁绊 (${activeSynCount}/${data.bunker.synergies.length})</span></button>
+          <button type="button" class="action-btn ${this.crewTab === "vips" ? "is-gold" : "is-ghost"}" data-ctab="vips">${uiIcon("spark", 14)}<span>AI 天团顾问 (${data.bunker.vipInvites})</span></button>
           <button type="button" class="action-btn ${this.crewTab === "expeditions" ? "is-gold" : "is-ghost"}" data-ctab="expeditions">${uiIcon("pickaxe", 14)}<span>地心远征 (${exp.active.length}/${exp.maxSlots})</span></button>
         </div>
-        <span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan)">${activeBuff}</span>
+        <span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan)">${esc(activeBuff)}</span>
       </div>
       ${
         this.crewTab === "roster"
@@ -1104,29 +1348,62 @@ class BunkerGameApp {
                 })
                 .join("")}
             </div>`
+          : this.crewTab === "synergies"
+            ? `<div class="kv-line" style="border-top:0;padding-top:0">
+                <span>楼层升至 Lv.3 解锁第 2 工位后，将最佳搭档指派到同一层即可激活专属共鸣与场景对话气泡</span>
+                <strong>已激活 ${activeSynCount}/${data.bunker.synergies.length}</strong>
+              </div>
+              <div class="grouped-list">
+                ${data.bunker.synergies
+                  .map(
+                    (syn) => `
+                    <div class="grouped-row ${syn.active ? "is-highlight" : ""}">
+                      <div>
+                        <div class="row-title">
+                          <span class="floor-code">${esc(syn.name)}</span>
+                          <span>${esc(syn.crewNames[0])} + ${esc(syn.crewNames[1])}</span>
+                        </div>
+                        <div class="row-meta">${esc(syn.desc)}</div>
+                        <div class="row-meta" style="color:var(--ui-accent-cyan)">互动台词：「${esc(syn.banter[0])}」「${esc(syn.banter[1])}」</div>
+                      </div>
+                      <span style="font-size:12px;font-weight:600;color:${syn.active ? "var(--ui-state-ok)" : "var(--ui-text-secondary)"}">
+                        ${syn.active ? `生效于 ${syn.activeFloor.toUpperCase()}` : "待同层派驻"}
+                      </span>
+                    </div>`,
+                  )
+                  .join("")}
+              </div>`
           : this.crewTab === "vips"
             ? `<div class="kv-line" style="border-top:0;padding-top:0">
-                <span>手持 VIP 邀请函：${data.bunker.vipInvites} 张（可立刻请大咖坐电梯串门）</span>
-                <strong>已邂逅 ${data.bunker.codex.vipsMet}/${data.bunker.codex.vipsTotal}</strong>
+                <span>投喂特调饮品或邀请串门提升羁绊，达 Lv.3 可签约常驻 B1 牛老板身旁担任首席顾问</span>
+                <strong>邀请函 ${data.bunker.vipInvites} 张</strong>
               </div>
               <div class="grouped-list">
                 ${data.bunker.vips
                   .map(
                     (v) => `
-                    <div class="vip-card">
-                      <div style="display:flex;align-items:center;gap:10px;min-width:0">
-                        <img src="${(import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/")}assets/bunker-aaa/troupe/${v.id}.webp" alt="${esc(v.name)}" style="width:44px;height:44px;border-radius:8px;object-fit:cover;border:1px solid ${v.accentColor};flex-shrink:0" />
-                        <div style="min-width:0">
-                          <div class="row-title">
+                    <div class="vip-card ${v.isAdvisor ? "is-highlight" : ""}">
+                      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+                        <img src="${(import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/")}assets/bunker-aaa/troupe/${v.id}.webp" alt="${esc(v.name)}" style="width:48px;height:48px;border-radius:8px;object-fit:cover;border:1.5px solid ${v.accentColor};flex-shrink:0" />
+                        <div style="min-width:0;flex:1">
+                          <div class="row-title" style="flex-wrap:wrap">
                             <span style="color:${v.accentColor};font-weight:600">${esc(v.name)}</span>
-                            <span class="floor-code">${esc(v.title)}</span>
-                            <span style="font-size:11px;color:var(--ui-text-secondary)">${v.met ? `已来访 ${v.metCount} 次` : "尚未邂逅"}</span>
+                            <span class="floor-code">羁绊 Lv.${v.affinityLevel}/10</span>
+                            ${v.isAdvisor ? `<span class="tier-pill is-t3">B1 首席驻场中</span>` : ""}
                           </div>
-                          <div class="row-meta">「${esc(v.quote)}」</div>
-                          <div class="row-meta" style="color:var(--ui-accent-gold)">接待奖励：${esc(v.rewardSummary)}</div>
+                          <div class="row-meta">「${esc(v.affinityLevel >= 2 ? v.bondQuote : v.quote)}」</div>
+                          <div class="row-meta" style="color:var(--ui-accent-cyan)">顾问被动（Lv.3 解锁）：${esc(v.advisorPassive)}</div>
                         </div>
                       </div>
-                      <button type="button" class="action-btn is-gold" data-vip-summon="${v.id}" ${data.bunker.vipInvites > 0 ? "" : "disabled"}>邀请入场</button>
+                      <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
+                        <div style="display:flex;gap:5px">
+                          <button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:11px" data-vip-gift="${v.id}" ${data.points >= 25 ? "" : "disabled"}>投喂${esc(v.favDrink.slice(-2))} (25)</button>
+                          <button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:11px" data-vip-summon="${v.id}" ${data.bunker.vipInvites > 0 ? "" : "disabled"}>邀请入场</button>
+                        </div>
+                        <button type="button" class="action-btn ${v.isAdvisor ? "is-cyan" : "is-ghost"}" style="height:27px;padding:0 8px;font-size:11px;width:100%" data-vip-advisor="${v.id}" ${v.canSignAdvisor ? "" : "disabled"}>
+                          ${v.isAdvisor ? "解除驻场顾问" : v.canSignAdvisor ? "签约 B1 首席顾问" : `差 ${Math.max(1, 3 - v.affinityLevel)} 级签约顾问`}
+                        </button>
+                      </div>
                     </div>`,
                   )
                   .join("")}
@@ -1242,6 +1519,35 @@ class BunkerGameApp {
         }
       });
     });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-vip-gift]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.giftAiVip(btn.dataset.vipGift!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playCoin();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-vip-advisor]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.setAdvisorVip(btn.dataset.vipAdvisor!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) {
+            this.sound.playUpgrade();
+            if (this.appData.bunker.advisorVipId) {
+              this.canvas.celebrateFloor("b1", "首席顾问入驻 B1", "#ffd866");
+            }
+          }
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-exp-start]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const mid = btn.dataset.expStart!;
@@ -1346,18 +1652,21 @@ class BunkerGameApp {
   }
 
   private renderRankingPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
-    titleEl.innerHTML = `${uiIcon("trophy", 16)}<span>全站榜单与共建空投</span>`;
+    titleEl.innerHTML = `${uiIcon("trophy", 16)}<span>全站榜单、实景串门与奇观共建</span>`;
     const snap = this.ranking;
     const doneKudos = Boolean(data.kudosGivenToday);
     const stationTotal = snap?.totalTokens ?? 0;
     const milestones = buildStationMilestones(stationTotal, data.bunker.claimedMilestones);
+    const wd = data.bunker.wonder;
+    const soc = data.bunker.social;
 
     bodyEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="tab-strip">
           <button type="button" class="action-btn ${this.rankTab === "tokens" ? "is-gold" : "is-ghost"}" data-rtab="tokens">算力 TOP 10</button>
-          <button type="button" class="action-btn ${this.rankTab === "bunker" ? "is-gold" : "is-ghost"}" data-rtab="bunker">地堡繁荣榜</button>
-          <button type="button" class="action-btn ${this.rankTab === "milestones" ? "is-gold" : "is-ghost"}" data-rtab="milestones">${uiIcon("gift", 14)}<span>全站空投</span></button>
+          <button type="button" class="action-btn ${this.rankTab === "bunker" ? "is-gold" : "is-ghost"}" data-rtab="bunker">繁荣串门榜</button>
+          <button type="button" class="action-btn ${this.rankTab === "wonder" ? "is-gold" : "is-ghost"}" data-rtab="wonder">${uiIcon("spark", 14)}<span>奇观共建</span></button>
+          <button type="button" class="action-btn ${this.rankTab === "milestones" ? "is-gold" : "is-ghost"}" data-rtab="milestones">${uiIcon("gift", 14)}<span>周耗空投</span></button>
         </div>
         ${
           this.rankTab === "tokens"
@@ -1370,12 +1679,60 @@ class BunkerGameApp {
                   )
                   .join("")}
               </div>`
-            : ""
+            : `<span style="font-size:12px;color:var(--ui-accent-cyan)">今日串门互助 ${soc.helpsToday}/${soc.maxDailyHelps}</span>`
         }
       </div>
 
       ${
-        this.rankTab === "milestones"
+        this.rankTab === "wonder"
+          ? `<div class="grouped-list">
+              <div class="grouped-row is-highlight">
+                <div style="flex:1;min-width:0">
+                  <div class="row-title">
+                    <span class="floor-code">全站周度星际算力奇观</span>
+                    <span style="color:var(--ui-accent-cyan);font-weight:600">总进度 ${wd.progress}（我已投料 ${wd.myContributed}）</span>
+                  </div>
+                  <div class="row-meta" style="margin-top:4px">全站真实 Token 流量与玩家投料共同推进进度；当前全服激活产速加成 +${wd.globalYieldPct}%</div>
+                  <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${Math.min(100, Math.round((wd.progress / 8000) * 100))}%"></div></div>
+                </div>
+                <button type="button" class="action-btn is-gold" data-wonder-contrib ${data.points >= wd.contributeCost ? "" : "disabled"}>
+                  投料 (${wd.contributeCost})
+                </button>
+              </div>
+              ${wd.tiers
+                .map(
+                  (wt) => `
+                  <div class="grouped-row ${wt.claimable ? "is-highlight" : ""}">
+                    <div>
+                      <div class="row-title">
+                        <span class="floor-code">阶段 ${wt.tier}（目标 ${wt.target}）</span>
+                        <span>${esc(wt.rewardSummary)}</span>
+                      </div>
+                    </div>
+                    <div>
+                      ${
+                        wt.claimed
+                          ? `<span style="font-size:11px;color:var(--ui-state-ok);font-weight:600">本周已领</span>`
+                          : wt.claimable
+                            ? `<button type="button" class="action-btn is-gold" data-wonder-claim="${wt.tier}">领取宝箱</button>`
+                            : `<span style="font-size:11px;color:var(--ui-text-secondary)">${wd.progress}/${wt.target}</span>`
+                      }
+                    </div>
+                  </div>`,
+                )
+                .join("")}
+              ${
+                soc.recentLogs.length > 0
+                  ? `<div class="grouped-row">
+                      <div>
+                        <div class="row-title">邻里串门留言簿</div>
+                        ${soc.recentLogs.map((lg) => `<div class="row-meta">${esc(lg)}</div>`).join("")}
+                      </div>
+                    </div>`
+                  : ""
+              }
+            </div>`
+          : this.rankTab === "milestones"
           ? `<div class="kv-line" style="border-top:0;padding-top:0">
               <span>全站本周累计消耗 Token</span>
               <strong style="color:var(--ui-accent-cyan)">${fmtTokens(stationTotal)}</strong>
@@ -1416,7 +1773,10 @@ class BunkerGameApp {
                             <span style="color:var(--ui-accent-cyan);font-weight:600">${fmtTokens(p.tokens)}</span>
                             ${
                               !p.self && p.userId !== undefined
-                                ? `<button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:var(--fs-sm)" data-kudos-uid="${p.userId}" ${doneKudos ? "disabled" : ""}>
+                                ? `<button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:var(--fs-sm)" data-visit-uid="${p.userId}" data-visit-name="${esc(p.name)}">
+                                    ${uiIcon("visit", 12)}<span>串门</span>
+                                  </button>
+                                  <button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:var(--fs-sm)" data-kudos-uid="${p.userId}" ${doneKudos ? "disabled" : ""}>
                                     ${uiIcon("coffee", 12)}<span>${doneKudos ? "已请" : "+5"}</span>
                                   </button>`
                                 : ""
@@ -1432,9 +1792,18 @@ class BunkerGameApp {
                           <span class="rank-num ${r.rank <= 3 ? `top-${r.rank}` : ""}">${r.rank}</span>
                           <div>
                             <div class="row-title">${esc(r.name)}${r.self ? " (我)" : ""}</div>
-                            <div class="row-meta">深度 ${esc(r.deepestCode)}  总等级 Lv.${r.totalLevel}</div>
+                            <div class="row-meta">纪元 ${r.era ?? 1}  深度 ${esc(r.deepestCode)}  总等级 Lv.${r.totalLevel}</div>
                           </div>
-                          <span style="color:var(--ui-accent-gold);font-weight:600">${r.prosperity}</span>
+                          <div style="display:flex;align-items:center;gap:8px">
+                            <span style="color:var(--ui-accent-gold);font-weight:600">${r.prosperity}</span>
+                            ${
+                              !r.self
+                                ? `<button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:var(--fs-sm)" data-visit-uid="${r.userId}" data-visit-name="${esc(r.name)}">
+                                    ${uiIcon("visit", 12)}<span>串门</span>
+                                  </button>`
+                                : ""
+                            }
+                          </div>
                         </div>`,
                       )
                       .join("")
@@ -1469,6 +1838,33 @@ class BunkerGameApp {
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-claim-ms]").forEach((btn) => {
       btn.addEventListener("click", () => {
         void this.gateway.claimMilestone(btn.dataset.claimMs!, stationTotal).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-visit-uid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.enterVisitMode(btn.dataset.visitUid!, btn.dataset.visitName || "");
+      });
+    });
+    bodyEl.querySelector("[data-wonder-contrib]")?.addEventListener("click", () => {
+      void this.gateway.contributeWonder(stationTotal).then((res) => {
+        this.appData = res.data;
+        if (res.ok) this.sound.playCoin();
+        this.syncCanvas();
+        this.updateHud();
+        this.renderPanel();
+        this.showToast(res.message);
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-wonder-claim]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.claimWonderTier(Number(btn.dataset.wonderClaim), stationTotal).then((res) => {
           this.appData = res.data;
           if (res.ok) this.sound.playUpgrade();
           this.syncCanvas();
@@ -1642,15 +2038,24 @@ class BunkerGameApp {
   }
 
   private renderCodexPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
-    titleEl.innerHTML = `${uiIcon("codex", 16)}<span>超频工牌与收集图鉴</span>`;
+    titleEl.innerHTML = `${uiIcon("codex", 16)}<span>超频工牌、芯片套装与极客战报</span>`;
     const oc = this.getOverclock();
     const b = data.bunker;
+    if (this.codexTab === "poster") {
+      this.posterDataUrl = renderBunkerPosterDataUrl(
+        this.canvas.getCanvasElement(),
+        data,
+        oc,
+        fmtTokens(this.ranking?.totalTokens ?? 0),
+      );
+    }
 
     bodyEl.innerHTML = `
       <div class="tab-strip">
         <button type="button" class="action-btn ${this.codexTab === "overclock" ? "is-gold" : "is-ghost"}" data-xtab="overclock">${uiIcon("bolt", 14)}<span>Token 超频</span></button>
-        <button type="button" class="action-btn ${this.codexTab === "chips" ? "is-gold" : "is-ghost"}" data-xtab="chips">${uiIcon("chip", 14)}<span>芯片强化 (${b.codex.chipsCollected}/${b.codex.chipsTotal})</span></button>
+        <button type="button" class="action-btn ${this.codexTab === "chips" ? "is-gold" : "is-ghost"}" data-xtab="chips">${uiIcon("chip", 14)}<span>芯片与套装 (${b.codex.chipsCollected}/${b.codex.chipsTotal})</span></button>
         <button type="button" class="action-btn ${this.codexTab === "collection" ? "is-gold" : "is-ghost"}" data-xtab="collection">${uiIcon("star", 14)}<span>图鉴加成 (+${b.codex.permanentBonusPct}%)</span></button>
+        <button type="button" class="action-btn ${this.codexTab === "poster" ? "is-gold" : "is-ghost"}" data-xtab="poster">${uiIcon("poster", 14)}<span>极客战报卡</span></button>
       </div>
       ${
         this.codexTab === "overclock"
@@ -1675,13 +2080,36 @@ class BunkerGameApp {
               </div>
             </div>`
           : this.codexTab === "chips"
-            ? `<div class="grouped-list">
+            ? `<div class="grouped-list" style="margin-bottom:8px">
+                ${b.chipSets
+                  .map(
+                    (cs) => `
+                    <div class="grouped-row ${cs.tier2Active ? "is-highlight" : ""}">
+                      <div>
+                        <div class="row-title">
+                          <span class="floor-code">${esc(cs.name)}</span>
+                          <span style="font-size:12px;color:${cs.tier2Active ? "var(--ui-accent-cyan)" : "var(--ui-text-secondary)"}">已插装 ${cs.equippedCount}/4 件</span>
+                        </div>
+                        <div class="row-meta">${esc(cs.bonusSummary)}</div>
+                      </div>
+                      <span style="font-size:11px;font-weight:600;color:${cs.tier4Active ? "var(--ui-accent-gold)" : cs.tier2Active ? "var(--ui-state-ok)" : "var(--ui-text-secondary)"}">
+                        ${cs.tier4Active ? "4件满共鸣" : cs.tier2Active ? "2件已激活" : "未激活"}
+                      </span>
+                    </div>`,
+                  )
+                  .join("")}
+              </div>
+              <div class="grouped-list">
                 ${b.chips
                   .map((ch) => {
+                    const forgeBtn =
+                      ch.owned && ch.count >= 3
+                        ? `<button type="button" class="action-btn is-cyan" style="height:28px;padding:0 8px;font-size:11px" data-chip-forge="${ch.id}">重铸跃升</button>`
+                        : "";
                     const btn = !ch.owned
                       ? `<span style="font-size:11px;color:var(--ui-text-secondary)">扭蛋获取</span>`
                       : ch.upgradeCost !== null
-                        ? `<button type="button" class="action-btn is-gold" data-chip-up="${ch.id}" ${data.points >= ch.upgradeCost ? "" : "disabled"}>强化 Lv.${ch.level + 1} (${ch.upgradeCost})</button>`
+                        ? `<button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:11px" data-chip-up="${ch.id}" ${data.points >= ch.upgradeCost ? "" : "disabled"}>强化 Lv.${ch.level + 1} (${ch.upgradeCost})</button>`
                         : `<span style="font-size:11px;color:var(--ui-accent-cyan)">满级 Lv.${ch.maxLevel}</span>`;
                     return `
                       <div class="grouped-row ${ch.equippedOn.length > 0 ? "is-highlight" : ""}">
@@ -1689,14 +2117,27 @@ class BunkerGameApp {
                           <div class="row-title">
                             <span class="rarity-tag rarity-${ch.rarity}">${ch.rarity}</span>
                             <span>${esc(ch.name)}</span>
-                            <span style="font-size:11px;color:var(--ui-accent-gold)">${ch.owned ? `Lv.${ch.level}/${ch.maxLevel} (拥有 ${ch.count})` : "未拥有"}</span>
+                            <span class="floor-code">${esc(ch.setName)}</span>
+                            <span style="font-size:11px;color:var(--ui-accent-gold)">${ch.owned ? `Lv.${ch.level}/${ch.maxLevel} (持有 ${ch.count})` : "未拥有"}</span>
                           </div>
-                          <div class="row-meta">${esc(ch.effectLabel)}${ch.equippedOn.length > 0 ? `  已装于 ${ch.equippedOn.map((e) => e.floorId.toUpperCase()).join(" ")}` : ""}</div>
+                          <div class="row-meta">${esc(ch.effectLabel)}${ch.equippedOn.length > 0 ? `  已装于 ${ch.equippedOn.map((e) => e.floorId.toUpperCase()).join(" ")}` : ""}${ch.count >= 3 ? "  可消耗 2 枚富余芯片重铸更高阶芯片" : ""}</div>
                         </div>
-                        <div>${btn}</div>
+                        <div style="display:flex;gap:5px;align-items:center">${forgeBtn}${btn}</div>
                       </div>`;
                   })
                   .join("")}
+              </div>`
+          : this.codexTab === "poster"
+            ? `<div style="display:flex;flex-direction:column;align-items:center;gap:10px">
+                <img src="${this.posterDataUrl}" alt="地堡极客战报海报" style="width:100%;border-radius:8px;border:1px solid var(--ui-border-brass)" />
+                <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+                  <a href="${this.posterDataUrl}" download="ohlaoma-bunker-${data.day}.png" class="action-btn is-gold" style="text-decoration:none">
+                    ${uiIcon("poster", 14)}<span>保存高清 PNG 战报</span>
+                  </a>
+                  <button type="button" class="action-btn is-cyan" data-copy-poster>
+                    ${uiIcon("spark", 14)}<span>复制战报图片发群</span>
+                  </button>
+                </div>
               </div>`
             : `<div class="grouped-list">
                 <div class="grouped-row is-highlight">
@@ -1741,6 +2182,31 @@ class BunkerGameApp {
           this.showToast(res.message);
         });
       });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-chip-forge]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.forgeChip(btn.dataset.chipForge!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playAlchemy();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelector("[data-copy-poster]")?.addEventListener("click", () => {
+      void fetch(this.posterDataUrl)
+        .then((r) => r.blob())
+        .then(async (blob) => {
+          if (navigator.clipboard && typeof ClipboardItem !== "undefined") {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            this.showToast("高清极客战报已复制，可直接粘贴到聊天群分享");
+          } else {
+            this.showToast("请点击左侧保存高清 PNG 战报");
+          }
+        })
+        .catch(() => this.showToast("请点击左侧保存高清 PNG 战报"));
     });
   }
 

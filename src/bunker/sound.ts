@@ -5,6 +5,8 @@
 export class BunkerSoundEngine {
   private ctx: AudioContext | null = null;
   private muted = true;
+  private droneOsc: OscillatorNode | null = null;
+  private droneGain: GainNode | null = null;
 
   isMuted(): boolean {
     return this.muted;
@@ -12,8 +14,57 @@ export class BunkerSoundEngine {
 
   toggleMute(): boolean {
     this.muted = !this.muted;
-    if (!this.muted) this.playClick();
+    if (this.muted) {
+      this.stopDrone();
+    } else {
+      this.playClick();
+      this.startDrone(110);
+    }
     return this.muted;
+  }
+
+  private startDrone(freq: number): void {
+    if (this.muted || typeof window === "undefined") return;
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      if (!this.ctx) this.ctx = new AC();
+      if (this.ctx.state === "suspended") void this.ctx.resume();
+      if (!this.droneOsc) {
+        this.droneOsc = this.ctx.createOscillator();
+        this.droneGain = this.ctx.createGain();
+        this.droneOsc.type = "sine";
+        this.droneOsc.frequency.value = freq;
+        this.droneGain.gain.value = 0.008;
+        this.droneOsc.connect(this.droneGain);
+        this.droneGain.connect(this.ctx.destination);
+        this.droneOsc.start();
+      }
+    } catch {
+      // ignore audio errors
+    }
+  }
+
+  private stopDrone(): void {
+    try {
+      this.droneOsc?.stop();
+      this.droneOsc?.disconnect();
+      this.droneGain?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.droneOsc = null;
+    this.droneGain = null;
+  }
+
+  setAmbientTheme(theme: "warm" | "cool" | "cavern"): void {
+    if (this.muted || !this.ctx || !this.droneOsc) return;
+    const freq = theme === "cool" ? 96 : theme === "cavern" ? 78 : 116;
+    try {
+      this.droneOsc.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.35);
+    } catch {
+      // ignore
+    }
   }
 
   private tone(freq: number, dur: number, type: OscillatorType = "triangle", gain = 0.055, delay = 0): void {
@@ -68,5 +119,18 @@ export class BunkerSoundEngine {
     this.tone(700, 0.08, "sine", 0.05, 0);
     this.tone(920, 0.09, "sine", 0.045, 0.06);
     this.tone(620, 0.11, "sine", 0.04, 0.12);
+  }
+
+  playElevatorDing(): void {
+    this.tone(988, 0.16, "sine", 0.036, 0);
+    this.tone(1480, 0.24, "sine", 0.028, 0.04);
+  }
+
+  playFever(): void {
+    [440, 554, 659, 880, 1108].forEach((f, idx) => this.tone(f, 0.14, "triangle", 0.06, idx * 0.055));
+  }
+
+  playAlchemy(): void {
+    [330, 440, 587, 784, 1046].forEach((f, idx) => this.tone(f, 0.12, "sine", 0.05, idx * 0.05));
   }
 }

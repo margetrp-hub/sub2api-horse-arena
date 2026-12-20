@@ -2,8 +2,11 @@ import { dailyTitle } from "../data/dailyTitles";
 import {
   ACHIEVEMENT_DEFS,
   AI_SQUAD_CATALOG,
+  ALCHEMY_RECIPES,
   CHIP_CATALOG,
+  CHIP_SET_DEFS,
   CREW_CATALOG,
+  CREW_SYNERGY_DEFS,
   ERA_TITLES,
   EXPEDITION_DEFS,
   FLOOR_CATALOG,
@@ -12,6 +15,7 @@ import {
   SEASON_XP_PER_LEVEL,
   STATION_MILESTONE_DEFS,
   TECH_CATALOG,
+  WONDER_TIERS,
   floorMaxLevelForEra,
   floorMilestoneMultiplier,
   floorUpgradeCostForLevel,
@@ -24,10 +28,12 @@ import type {
   BunkerFloorState,
   BunkerPlayer,
   BunkerRankingSnapshot,
+  ChipSetId,
   FloorId,
   GachaRewardItem,
   GatewayCapabilities,
   GatewayMode,
+  NeighborBunkerSnapshot,
   Rarity,
   RankingPeriod,
   UndergroundFloorId,
@@ -40,12 +46,28 @@ type RuntimeConf = {
   source?: string;
 };
 
-const EVENT_REWARDS: Record<BunkerEventKind, { points: number; label: string }> = {
+const EVENT_REWARDS: Record<BunkerEventKind, { points: number; label: string; ticketChance?: number; shardChance?: number }> = {
   steam_vent: { points: 3, label: "液冷铜管泄压散热" },
   feed_coffee: { points: 2, label: "投喂冰红茶提神" },
   mine_crystal: { points: 5, label: "深层采集高能算力晶石" },
   pet_cat: { points: 2, label: "B3 撸沙发招财橘猫" },
+  overload_429: { points: 8, label: "镇压 429 洪峰过载", ticketChance: 0.35 },
+  crawler_mole: { points: 7, label: "驱逐算力爬虫地鼠", shardChance: 0.45 },
 };
+
+const AFFINITY_THRESHOLDS = [0, 25, 60, 110, 175, 255, 350, 460, 590, 740];
+function affinityProgressForXp(xp = 0): { level: number; nextXp: number } {
+  let lv = 1;
+  for (let i = 1; i < AFFINITY_THRESHOLDS.length; i += 1) {
+    if (xp >= AFFINITY_THRESHOLDS[i]) lv = i + 1;
+  }
+  return { level: lv, nextXp: lv < 10 ? AFFINITY_THRESHOLDS[lv] : AFFINITY_THRESHOLDS[9] };
+}
+
+function isNightOwlNow(nowMs = Date.now()): boolean {
+  const h = new Date(nowMs).getHours();
+  return h >= 0 && h < 6;
+}
 
 const DEMO_USERS = [
   { userId: 101, name: "马力全开", tokens: 8_884_200, requests: 4120 },
@@ -103,6 +125,18 @@ interface LocalBunkerSave {
   season: { monthKey: string; xp: number; claimedLevels: number[]; completedSeasons: number };
   stats: { lifetimePoints: number; totalUpgrades: number; expeditionsDone: number; eventsTotal: number; vipsTotal: number };
   claimedAchievements: string[];
+  vipAffinity: Record<string, number>;
+  advisorVipId: string;
+  feverUntil: number;
+  stressTestsToday: number;
+  alchemyToday: number;
+  alchemyCodex: Record<string, number>;
+  alchemyBuffUntil: number;
+  alchemyBuffPct: number;
+  helpedTargetsToday: string[];
+  neighborLogs: string[];
+  wonderContributed: number;
+  claimedWonderTiers: Record<string, number[]>;
 }
 
 function shanghaiDayKey(nowMs = Date.now()): string {
@@ -198,6 +232,18 @@ function makeDefaultLocal(): LocalBunkerSave {
     season: { monthKey: shanghaiMonthKey(), xp: 0, claimedLevels: [], completedSeasons: 0 },
     stats: { lifetimePoints: 95, totalUpgrades: 0, expeditionsDone: 0, eventsTotal: 0, vipsTotal: 0 },
     claimedAchievements: [],
+    vipAffinity: {},
+    advisorVipId: "",
+    feverUntil: 0,
+    stressTestsToday: 0,
+    alchemyToday: 0,
+    alchemyCodex: {},
+    alchemyBuffUntil: 0,
+    alchemyBuffPct: 0,
+    helpedTargetsToday: [],
+    neighborLogs: ["液冷老工程师 顺路帮你紧固了 B2 铜阀，留下 +15 积分"],
+    wonderContributed: 0,
+    claimedWonderTiers: {},
   };
 }
 
@@ -256,6 +302,18 @@ function loadLocal(): LocalBunkerSave {
       },
       stats: { ...defaults.stats, ...(p.stats ?? {}) },
       claimedAchievements: Array.isArray(p.claimedAchievements) ? p.claimedAchievements : [],
+      vipAffinity: p.vipAffinity ?? {},
+      advisorVipId: typeof p.advisorVipId === "string" ? p.advisorVipId : "",
+      feverUntil: Number(p.feverUntil || 0),
+      stressTestsToday: same ? Number(p.stressTestsToday || 0) : 0,
+      alchemyToday: same ? Number(p.alchemyToday || 0) : 0,
+      alchemyCodex: p.alchemyCodex ?? {},
+      alchemyBuffUntil: Number(p.alchemyBuffUntil || 0),
+      alchemyBuffPct: Number(p.alchemyBuffPct || 0),
+      helpedTargetsToday: same && Array.isArray(p.helpedTargetsToday) ? p.helpedTargetsToday : [],
+      neighborLogs: Array.isArray(p.neighborLogs) ? p.neighborLogs.slice(0, 8) : defaults.neighborLogs,
+      wonderContributed: p.weekKey === shanghaiWeekKey() ? Number(p.wonderContributed || 0) : 0,
+      claimedWonderTiers: p.claimedWonderTiers ?? {},
     };
   } catch {
     return defaults;
@@ -327,7 +385,8 @@ export class BunkerGatewayClient {
   }
 
   private addLocalSeasonXp(xp: number): void {
-    const add = Math.max(0, Math.round(xp));
+    const mult = this.local.advisorVipId === "kmei" ? 1.2 : 1.0;
+    const add = Math.max(0, Math.round(xp * mult));
     if (add <= 0) return;
     this.local.season.xp = Math.min(SEASON_MAX_LEVEL * SEASON_XP_PER_LEVEL, this.local.season.xp + add);
   }
@@ -486,17 +545,20 @@ export class BunkerGatewayClient {
     const relicBatteryLv = this.local.relics.relic_battery || 0;
     const relicExpLv = this.local.relics.relic_expedition || 0;
     const relicSingularityLv = this.local.relics.relic_singularity || 0;
+    const advisorId = AI_SQUAD_CATALOG.some((v) => v.id === this.local.advisorVipId) ? this.local.advisorVipId : "";
+    const chipEffectMult = advisorId === "kmei" ? 1.25 : 1.0;
 
-    const drillingDiscount = Math.min(0.6, (this.local.tech.drilling || 0) * 0.03 + relicDrillLv * 0.02);
-    const techOfflineHours = (this.local.tech.battery || 0) * 1.5 + relicBatteryLv * 2.4;
+    const drillingDiscount = Math.min(0.65, (this.local.tech.drilling || 0) * 0.03 + relicDrillLv * 0.02 + (advisorId === "cmei" ? 0.08 : 0));
+    const techOfflineHours = (this.local.tech.battery || 0) * 1.5 + relicBatteryLv * 2.4 + (advisorId === "dafeiyu" ? 8 : 0);
     const techCompoundPct = (this.local.tech.compound || 0) * 8;
     const techResonancePct = (this.local.tech.elevator || 0) * 5;
-    const critChancePct = Math.min(100, relicCritLv * 5);
+    let critChancePct = Math.min(100, relicCritLv * 5);
 
     const equippedMap = new Map<string, Array<{ floorId: UndergroundFloorId; slotIndex: number }>>();
+    const equippedSets: Record<ChipSetId, Set<string>> = { cryo: new Set(), slacker: new Set(), singularity: new Set() };
     let globalChipPct = 0;
     let offlineHoursBonus = 0;
-    let overclockChipBonus = 0;
+    let overclockChipBonus = advisorId === "gmei" ? 0.25 : 0;
     let globalCrewResonanceBonus = techResonancePct;
 
     for (const f of FLOOR_CATALOG) {
@@ -508,16 +570,41 @@ export class BunkerGatewayClient {
         const cdef = CHIP_CATALOG.find((c) => c.id === cid);
         const rec = this.local.chips[cid];
         if (!cdef || !rec || rec.count <= 0) return;
-        const sc = chipScale(rec.level);
+        const sc = chipScale(rec.level) * chipEffectMult;
         globalChipPct += Math.round(cdef.globalPct * sc);
         offlineHoursBonus += cdef.offlineHoursBonus;
         overclockChipBonus += Number((cdef.overclockBonus * sc).toFixed(2));
         globalCrewResonanceBonus += Math.round(cdef.crewResonancePct * sc);
+        equippedSets[cdef.setId].add(cid);
         const arr = equippedMap.get(cid) || [];
         arr.push({ floorId: f.id as UndergroundFloorId, slotIndex });
         equippedMap.set(cid, arr);
       });
     }
+
+    const chipSets = CHIP_SET_DEFS.map((s) => {
+      const count = equippedSets[s.id].size;
+      const t2 = count >= 2;
+      const t4 = count >= 4;
+      if (s.id === "cryo") {
+        if (t2) { critChancePct = Math.min(100, critChancePct + 15); globalChipPct += 12; }
+        if (t4) { critChancePct = Math.min(100, critChancePct + 15); globalChipPct += 16; }
+      } else if (s.id === "slacker") {
+        if (t2) { offlineHoursBonus += 6; globalChipPct += 12; }
+        if (t4) { offlineHoursBonus += 8; }
+      } else if (s.id === "singularity") {
+        if (t2) { globalCrewResonanceBonus += 20; globalChipPct += 15; }
+        if (t4) { globalCrewResonanceBonus += 20; globalChipPct += 25; }
+      }
+      return {
+        id: s.id,
+        name: s.name,
+        equippedCount: count,
+        tier2Active: t2,
+        tier4Active: t4,
+        bonusSummary: t4 ? s.tier4Desc : s.tier2Desc,
+      };
+    });
 
     const busyCrew = new Set(this.local.expeditions.map((e) => e.crewId));
     const crew = CREW_CATALOG.map((def) => {
@@ -559,12 +646,76 @@ export class BunkerGatewayClient {
 
     const vips = AI_SQUAD_CATALOG.map((def) => {
       const metCount = Number(this.local.vipsMet[def.id] || 0);
-      return { ...def, metCount, met: metCount > 0 };
+      const affinityXp = Number(this.local.vipAffinity[def.id] || 0) + metCount * 10;
+      const prog = affinityProgressForXp(affinityXp);
+      return {
+        ...def,
+        metCount,
+        met: metCount > 0 || affinityXp > 0,
+        affinityXp,
+        affinityLevel: prog.level,
+        nextAffinityXp: prog.nextXp,
+        canSignAdvisor: prog.level >= 3,
+        isAdvisor: advisorId === def.id,
+      };
+    });
+
+    const floorSynergyPct: Record<string, number> = {};
+    const synergies = CREW_SYNERGY_DEFS.map((syn) => {
+      const c1 = crew.find((c) => c.id === syn.crewIds[0]);
+      const c2 = crew.find((c) => c.id === syn.crewIds[1]);
+      const sameFloor = Boolean(c1?.owned && c2?.owned && c1.assignedFloor && c1.assignedFloor === c2.assignedFloor);
+      const activeFloor: UndergroundFloorId | "" = sameFloor ? (c1!.assignedFloor as UndergroundFloorId) : "";
+      if (sameFloor) floorSynergyPct[activeFloor] = (floorSynergyPct[activeFloor] || 0) + syn.bonusPct;
+      return {
+        id: syn.id,
+        name: syn.name,
+        crewIds: syn.crewIds,
+        crewNames: [c1?.name || syn.crewIds[0], c2?.name || syn.crewIds[1]] as [string, string],
+        bonusPct: syn.bonusPct,
+        desc: syn.desc,
+        banter: syn.banter,
+        activeFloor,
+        active: sameFloor,
+      };
+    });
+
+    const alchemyRecipes = ALCHEMY_RECIPES.map((r) => {
+      const cnt = Number(this.local.alchemyCodex[r.id] || 0);
+      return { ...r, count: cnt, discovered: cnt > 0 };
+    });
+    const alchemyDiscovered = alchemyRecipes.filter((r) => r.discovered).length;
+    const alchemyCodexPct = alchemyDiscovered * 2;
+    const activeAlchemyBuffPct = this.local.alchemyBuffUntil > nowMs ? this.local.alchemyBuffPct : 0;
+
+    const wonderProgress = 720 + this.local.wonderContributed;
+    const claimedWonder = this.local.claimedWonderTiers[weekKey] || [];
+    let wonderYieldPct = 0;
+    const wonderTiers = WONDER_TIERS.map((wt) => {
+      const reached = wonderProgress >= wt.target;
+      if (reached) wonderYieldPct = Math.max(wonderYieldPct, wt.tier === 3 ? 18 : wt.tier === 2 ? 10 : 5);
+      const claimed = claimedWonder.includes(wt.tier);
+      return {
+        tier: wt.tier,
+        target: wt.target,
+        rewardSummary: wt.rewardSummary,
+        reached,
+        claimed,
+        claimable: reached && !claimed,
+      };
     });
 
     const crewCollected = crew.filter((c) => c.owned).length;
     const chipsCollected = chips.filter((c) => c.owned).length;
     const vipsMet = vips.filter((v) => v.met).length;
+    const affinityBonusPct = vips.reduce((s, v) => s + Math.max(0, v.affinityLevel - 1) * 2, 0);
+    const advisorYieldPct =
+      advisorId === "gmei" ? 18 : advisorId === "hajimi" || advisorId === "cmei" || advisorId === "doubao" || advisorId === "kmei" ? 15 : advisorId === "luna-lab" ? 12 : 0;
+    const nightOwlActive = isNightOwlNow(nowMs);
+    const nightOwlPct = nightOwlActive ? 15 : 0;
+    const feverActive = this.local.feverUntil > nowMs;
+    const feverMult = feverActive ? 2.0 : 1.0;
+
     const achievementBonusPct = this.local.claimedAchievements.length * 2;
     const medalBonusPct = this.local.streak.monthlyMedals * 5 + this.local.season.completedSeasons * 8;
     const starCoreBonusPct = this.local.starCores * 10 + relicSingularityLv * 18;
@@ -575,7 +726,9 @@ export class BunkerGatewayClient {
       (vipsMet === AI_SQUAD_CATALOG.length ? 25 : 0) +
       achievementBonusPct +
       medalBonusPct +
-      starCoreBonusPct;
+      starCoreBonusPct +
+      alchemyCodexPct +
+      affinityBonusPct;
     const activeVipBuffPct = this.local.activeVipBuffUntil > nowMs ? this.local.activeVipBuffPct : 0;
 
     let unlockedCount = 0;
@@ -606,16 +759,31 @@ export class BunkerGatewayClient {
         totalLevel += level;
         const floorBase = Math.round(level * def.yieldPerLevel * milestoneMult);
         baseHourlyYield += floorBase;
-        const crewPct = assignedCrew.reduce((s, c) => s + c.powerPct, 0);
+        const crewPct = assignedCrew.reduce((s, c) => s + c.powerPct, 0) + (floorSynergyPct[def.id] || 0);
         const localChipPct = equippedChips.reduce((s, cid) => {
           const cdef = CHIP_CATALOG.find((c) => c.id === cid);
           const rec = this.local.chips[cid];
           if (!cdef || !rec) return s;
-          return s + Math.round(cdef.floorPct * chipScale(rec.level));
+          return s + Math.round(cdef.floorPct * chipScale(rec.level) * chipEffectMult);
         }, 0);
         effectiveYield = Math.max(
           floorBase,
-          Math.round(floorBase * (1 + (crewPct + localChipPct + globalChipPct + techCompoundPct + permanentBonusPct + activeVipBuffPct) / 100)),
+          Math.round(
+            floorBase *
+              (1 +
+                (crewPct +
+                  localChipPct +
+                  globalChipPct +
+                  techCompoundPct +
+                  permanentBonusPct +
+                  activeVipBuffPct +
+                  activeAlchemyBuffPct +
+                  advisorYieldPct +
+                  wonderYieldPct +
+                  nightOwlPct) /
+                  100) *
+              feverMult,
+          ),
         );
         hourlyYield += effectiveYield;
       }
@@ -682,8 +850,8 @@ export class BunkerGatewayClient {
     });
 
     const maxExpSlots = relicExpLv >= 4 ? 3 : 2;
-    const expDurMult = Math.max(0.5, 1 - relicExpLv * 0.025);
-    const expRewMult = 1 + relicExpLv * 0.1;
+    const expDurMult = Math.max(0.4, (1 - relicExpLv * 0.025) * (advisorId === "xiaoman" ? 0.8 : 1));
+    const expRewMult = 1 + relicExpLv * 0.1 + (advisorId === "xiaoman" ? 0.2 : 0);
     const activeExp = this.local.expeditions.map((e) => {
       const m = EXPEDITION_DEFS.find((x) => x.id === e.missionId) || EXPEDITION_DEFS[0];
       const c = CREW_CATALOG.find((x) => x.id === e.crewId);
@@ -807,6 +975,45 @@ export class BunkerGatewayClient {
           totalCount: ACHIEVEMENT_DEFS.length,
           claimableCount: achievementList.filter((a) => a.claimable).length,
         },
+        advisorVipId: advisorId,
+        fever: {
+          active: feverActive,
+          until: feverActive ? this.local.feverUntil : 0,
+          remainingSec: feverActive ? Math.max(0, Math.ceil((this.local.feverUntil - nowMs) / 1000)) : 0,
+          multiplier: feverMult,
+          stressTestsToday: this.local.stressTestsToday,
+          freeAvailable: this.local.stressTestsToday === 0,
+          nextCost: this.local.stressTestsToday === 0 ? 0 : 30,
+        },
+        chipSets,
+        synergies,
+        alchemy: {
+          brewsToday: this.local.alchemyToday,
+          maxDailyBrews: 6,
+          freeAvailable: this.local.alchemyToday === 0,
+          nextCost: this.local.alchemyToday === 0 ? 0 : 30,
+          activeBuffUntil: this.local.alchemyBuffUntil > nowMs ? this.local.alchemyBuffUntil : 0,
+          activeBuffPct: activeAlchemyBuffPct,
+          discoveredCount: alchemyDiscovered,
+          totalRecipes: ALCHEMY_RECIPES.length,
+          codexBonusPct: alchemyCodexPct,
+          recipes: alchemyRecipes,
+        },
+        wonder: {
+          weekKey,
+          progress: wonderProgress,
+          myContributed: this.local.wonderContributed,
+          contributeCost: 25,
+          globalYieldPct: wonderYieldPct,
+          tiers: wonderTiers,
+        },
+        social: {
+          helpsToday: this.local.helpedTargetsToday.length,
+          maxDailyHelps: 3,
+          helpedTargetsToday: this.local.helpedTargetsToday,
+          recentLogs: this.local.neighborLogs,
+        },
+        nightOwlActive,
       },
     };
   }
@@ -822,6 +1029,12 @@ export class BunkerGatewayClient {
       season: rawB.season ?? fallback.bunker.season,
       expeditions: rawB.expeditions ?? fallback.bunker.expeditions,
       achievements: rawB.achievements ?? fallback.bunker.achievements,
+      fever: rawB.fever ?? fallback.bunker.fever,
+      chipSets: rawB.chipSets ?? fallback.bunker.chipSets,
+      synergies: rawB.synergies ?? fallback.bunker.synergies,
+      alchemy: rawB.alchemy ?? fallback.bunker.alchemy,
+      wonder: rawB.wonder ?? fallback.bunker.wonder,
+      social: rawB.social ?? fallback.bunker.social,
     };
     return {
       day: String(d.day || fallback.day),
@@ -1212,7 +1425,8 @@ export class BunkerGatewayClient {
       g.pitySsr += 1;
       const r = Math.random();
       let rarity: Rarity = "R";
-      if (g.pitySsr >= 30 || r < 0.08 + luck * 0.4) {
+      const ssrCap = this.local.advisorVipId === "hajimi" ? 24 : 30;
+      if (g.pitySsr >= ssrCap || r < 0.08 + luck * 0.4) {
         rarity = "SSR";
         g.pitySsr = 0;
         g.pitySr = 0;
@@ -1269,6 +1483,7 @@ export class BunkerGatewayClient {
     this.addLocalPoints(pts);
     this.addLocalSeasonXp(45);
     this.local.vipsMet[def.id] = (this.local.vipsMet[def.id] || 0) + 1;
+    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + 25;
     this.local.stats.vipsTotal += 1;
     let extra = "";
     if (def.id === "cmei" || def.id === "doubao") {
@@ -1327,6 +1542,7 @@ export class BunkerGatewayClient {
     let collected = cur.bunker.pendingCollect;
     let critical = false;
     if (collected > 0) {
+      if (this.local.advisorVipId === "dafeiyu") collected += 15;
       if (Math.random() * 100 < cur.bunker.prestige.critChancePct) {
         critical = true;
         collected *= 2;
@@ -1339,31 +1555,49 @@ export class BunkerGatewayClient {
     return { collected, critical, data: this.buildLocalAppData() };
   }
 
-  async triggerEvent(kind: BunkerEventKind): Promise<{ awarded: number; critical?: boolean; label: string; data: BunkerAppData }> {
+  async triggerEvent(kind: BunkerEventKind): Promise<{ awarded: number; critical?: boolean; extraDrop?: string; label: string; data: BunkerAppData }> {
     if (this.supportsServerBunker) {
       const { ok, body } = await this.postBunker("/api/v1/game/bunker/event", { kind });
       if (ok) {
         const d = body.data as Record<string, unknown>;
-        return { awarded: Number(d.awardedPoints || 0), critical: Boolean(d.critical), label: String(d.label || EVENT_REWARDS[kind].label), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+        return {
+          awarded: Number(d.awardedPoints || 0),
+          critical: Boolean(d.critical),
+          extraDrop: String(d.extraDrop || ""),
+          label: String(d.label || EVENT_REWARDS[kind].label),
+          data: this.mapServerView(d.engagement as Record<string, unknown>),
+        };
       }
     }
     const spec = EVENT_REWARDS[kind];
     const cur = this.buildLocalAppData();
     let awarded = 0;
     let critical = false;
+    let extraDrop = "";
     if (this.local.eventsHandled < 15) {
       this.local.eventsHandled += 1;
-      awarded = spec.points;
+      awarded = Math.round((spec.points + (this.local.advisorVipId === "luna-lab" ? 3 : 0)) * (cur.bunker.fever.active ? 2 : 1));
       if (Math.random() * 100 < cur.bunker.prestige.critChancePct) {
         critical = true;
         awarded *= 2;
+      }
+      if (spec.ticketChance && Math.random() < spec.ticketChance) {
+        this.local.gacha.tickets += 1;
+        extraDrop = "扭蛋币 +1";
+      } else if (spec.shardChance && Math.random() < spec.shardChance) {
+        const cids = Object.keys(this.local.crew);
+        const cid = cids[Math.floor(Math.random() * cids.length)];
+        if (cid && this.local.crew[cid]) {
+          this.local.crew[cid].shards += 1;
+          extraDrop = `${CREW_CATALOG.find((c) => c.id === cid)?.name || "小马"}碎片 +1`;
+        }
       }
       this.addLocalPoints(awarded);
       this.addLocalSeasonXp(15);
       this.local.stats.eventsTotal += 1;
       saveLocal(this.local);
     }
-    return { awarded, critical, label: spec.label, data: this.buildLocalAppData() };
+    return { awarded, critical, extraDrop, label: spec.label, data: this.buildLocalAppData() };
   }
 
   async checkin(): Promise<{ awarded: number; alreadyDone: boolean; streakBonusMsg?: string; data: BunkerAppData }> {
@@ -1388,7 +1622,8 @@ export class BunkerGatewayClient {
     st.best = Math.max(st.best, st.current);
     st.totalCheckins += 1;
     st.lastDay = today;
-    const awarded = 15 + Math.min(30, (st.current - 1) * 3);
+    const socialMult = this.local.advisorVipId === "doubao" ? 1.5 : 1.0;
+    const awarded = Math.round((15 + Math.min(30, (st.current - 1) * 3)) * socialMult);
     this.addLocalPoints(awarded);
     this.local.gacha.tickets += 1;
     this.addLocalSeasonXp(60);
@@ -1446,5 +1681,321 @@ export class BunkerGatewayClient {
       saveLocal(this.local);
     }
     return { awarded, data: this.buildLocalAppData() };
+  }
+
+  async startStressTest(): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/stress-test", {});
+      if (!ok) return { ok: false, message: String(body.message || "压力测试启动失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: "全堡进入 10 分钟 2x Fever 黄金超频，紧急危机涌现！", data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const cost = this.local.stressTestsToday === 0 ? 0 : 30;
+    if (cost > 0 && this.local.points < cost) {
+      return { ok: false, message: `积分不足，再次开启压力测试需 ${cost} 积分`, data: this.buildLocalAppData() };
+    }
+    if (cost > 0) this.local.points -= cost;
+    this.local.stressTestsToday += 1;
+    this.addLocalPoints(20);
+    this.addLocalSeasonXp(50);
+    this.local.feverUntil = Math.max(this.local.feverUntil, Date.now()) + 10 * 60 * 1000;
+    saveLocal(this.local);
+    return { ok: true, message: "全堡进入 10 分钟 2x Fever 黄金超频，紧急危机涌现！", data: this.buildLocalAppData() };
+  }
+
+  async giftAiVip(vipId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/vip/gift", { vipId });
+      if (!ok) return { ok: false, message: String(body.message || "投喂失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `送上「${d.favDrink}」，羁绊升至 Lv.${d.affinityLevel}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
+    if (!def) return { ok: false, message: "未知角色", data: this.buildLocalAppData() };
+    if (this.local.points < 25) return { ok: false, message: "积分不足，特调饮品需 25 积分", data: this.buildLocalAppData() };
+    this.local.points -= 25;
+    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + 45;
+    const lv = affinityProgressForXp(this.local.vipAffinity[def.id] + (this.local.vipsMet[def.id] || 0) * 10).level;
+    this.addLocalSeasonXp(35);
+    saveLocal(this.local);
+    return { ok: true, message: `送上「${def.favDrink}」，${def.name} 羁绊 Lv.${lv}`, data: this.buildLocalAppData() };
+  }
+
+  async setAdvisorVip(vipId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/vip/advisor", { vipId });
+      if (!ok) return { ok: false, message: String(body.message || "签署失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return {
+        ok: true,
+        message: d.advisorVipId ? `${d.advisorName} 已入驻 B1 担任首席顾问` : "已解除首席驻场顾问",
+        data: this.mapServerView(d.engagement as Record<string, unknown>),
+      };
+    }
+    if (!vipId) {
+      this.local.advisorVipId = "";
+      saveLocal(this.local);
+      return { ok: true, message: "已解除首席驻场顾问", data: this.buildLocalAppData() };
+    }
+    const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
+    if (!def) return { ok: false, message: "未知角色", data: this.buildLocalAppData() };
+    const lv = affinityProgressForXp((this.local.vipAffinity[def.id] || 0) + (this.local.vipsMet[def.id] || 0) * 10).level;
+    if (lv < 3) return { ok: false, message: `需与 ${def.name} 羁绊达 Lv.3 才可签约`, data: this.buildLocalAppData() };
+    this.local.advisorVipId = this.local.advisorVipId === def.id ? "" : def.id;
+    saveLocal(this.local);
+    return {
+      ok: true,
+      message: this.local.advisorVipId ? `${def.name} 已入驻 B1 担任首席顾问` : "已解除首席驻场顾问",
+      data: this.buildLocalAppData(),
+    };
+  }
+
+  async forgeChip(chipId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/chip/forge", { chipId });
+      if (!ok) return { ok: false, message: String(body.message || "重铸失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: String(d.rewardText || "芯片重铸完成"), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const cdef = CHIP_CATALOG.find((c) => c.id === chipId);
+    const rec = this.local.chips[chipId];
+    if (!cdef || !rec || rec.count < 3) {
+      return { ok: false, message: "需至少持有 3 枚同名芯片（保留 1 枚并熔铸 2 枚）", data: this.buildLocalAppData() };
+    }
+    rec.count -= 2;
+    let msg = "";
+    if (cdef.rarity === "SSR") {
+      this.local.starCores += 2;
+      this.local.totalStarCoresEarned += 2;
+      this.addLocalPoints(80);
+      msg = "熔铸传奇芯片能量，转化为 +2 星核与 +80 积分";
+    } else {
+      const nextR: Rarity = cdef.rarity === "R" ? "SR" : "SSR";
+      const pool = CHIP_CATALOG.filter((c) => c.rarity === nextR);
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (!this.local.chips[pick.id]) this.local.chips[pick.id] = { count: 1, level: 1 };
+      else this.local.chips[pick.id].count += 1;
+      msg = `重铸跃升获得 [${nextR}]「${pick.name}」`;
+    }
+    this.addLocalSeasonXp(45);
+    saveLocal(this.local);
+    return { ok: true, message: msg, data: this.buildLocalAppData() };
+  }
+
+  async brewAlchemy(params: { temp: string; context: string; batch: string }): Promise<{
+    ok: boolean;
+    message: string;
+    isOom?: boolean;
+    data: BunkerAppData;
+  }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/alchemy/brew", params);
+      if (!ok) return { ok: false, message: String(body.message || "开炉失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      const recipe = (d.recipe || {}) as { id?: string; name?: string; rarity?: string };
+      const extra = d.extraText ? `，${d.extraText}` : "";
+      return {
+        ok: true,
+        isOom: recipe.id === "pill_oom",
+        message: `炼出 [${recipe.rarity}]「${recipe.name}」+${d.awardedPoints} 积分${extra}${d.isNew ? "（新图鉴 +2% 永久产速）" : ""}`,
+        data: this.mapServerView(d.engagement as Record<string, unknown>),
+      };
+    }
+    if (this.local.alchemyToday >= 6) {
+      return { ok: false, message: "今日炼丹炉已达 6 次上限，明日再来开炉", data: this.buildLocalAppData() };
+    }
+    const cost = this.local.alchemyToday === 0 ? 0 : 30;
+    if (cost > 0 && this.local.points < cost) {
+      return { ok: false, message: `积分不足，开炉需 ${cost} 积分`, data: this.buildLocalAppData() };
+    }
+    if (cost > 0) this.local.points -= cost;
+    this.local.alchemyToday += 1;
+    const roll = Math.random();
+    let recipeId = "pill_rag";
+    if (roll < 0.15) recipeId = "pill_sota";
+    else if (roll < 0.48) {
+      recipeId = params.temp === "strict" && params.context === "2m" ? "pill_cot" : params.batch === "overclock" ? "pill_flash" : "pill_lora";
+    } else {
+      recipeId = params.temp === "wild" ? "pill_halluc" : params.batch === "overclock" ? "pill_oom" : "pill_repeat";
+    }
+    const recipe = ALCHEMY_RECIPES.find((r) => r.id === recipeId) || ALCHEMY_RECIPES[0];
+    const isNew = !this.local.alchemyCodex[recipe.id];
+    this.local.alchemyCodex[recipe.id] = (this.local.alchemyCodex[recipe.id] || 0) + 1;
+    let pts = 22;
+    let extra = "";
+    if (recipe.id === "pill_sota") {
+      pts = 55;
+      this.local.gacha.tickets += 1;
+      this.local.alchemyBuffPct = 45;
+      this.local.alchemyBuffUntil = Date.now() + 30 * 60 * 1000;
+      extra = "，全堡 +45% 产速（30分钟）+ 1 扭蛋币";
+    } else if (recipe.id === "pill_lora") {
+      pts = 30;
+      const pool = CHIP_CATALOG.filter((c) => c.rarity === "R" || c.rarity === "SR");
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (!this.local.chips[pick.id]) this.local.chips[pick.id] = { count: 1, level: 1 };
+      else this.local.chips[pick.id].count += 1;
+      extra = `，出炉芯片「${pick.name}」`;
+    } else if (recipe.id === "pill_flash") {
+      pts = 28;
+      this.local.alchemyBuffPct = 30;
+      this.local.alchemyBuffUntil = Date.now() + 20 * 60 * 1000;
+      extra = "，全堡 +30% 产速（20分钟）";
+    } else if (recipe.id === "pill_cot") {
+      pts = 42;
+      this.addLocalSeasonXp(60);
+      extra = "，+60 赛季经验";
+    }
+    this.addLocalPoints(pts);
+    this.addLocalSeasonXp(35);
+    saveLocal(this.local);
+    return {
+      ok: true,
+      isOom: recipe.id === "pill_oom",
+      message: `炼出 [${recipe.rarity}]「${recipe.name}」+${pts} 积分${extra}${isNew ? "（新图鉴 +2%）" : ""}`,
+      data: this.buildLocalAppData(),
+    };
+  }
+
+  private buildDemoNeighbor(targetUserId: string, targetName: string): NeighborBunkerSnapshot {
+    let hash = 0;
+    for (let i = 0; i < targetUserId.length; i += 1) hash = (hash * 31 + targetUserId.charCodeAt(i)) >>> 0;
+    const depth = 5 + (hash % 4);
+    const era = 1 + (hash % 2);
+    const advisor = AI_SQUAD_CATALOG[hash % AI_SQUAD_CATALOG.length];
+    const base = this.buildLocalAppData().bunker;
+    const floors = base.floors.map((f, idx) => {
+      if (idx <= depth) {
+        const lv = idx === 0 ? 6 : Math.max(4, 12 - idx + (hash % 2));
+        return { ...f, unlocked: true, level: lv, tierName: f.tierNames[Math.min(f.tierNames.length - 1, lv - 1)], effectiveYield: lv * f.yieldPerLevel * 2 };
+      }
+      return { ...f, unlocked: false, level: 0 };
+    });
+    const crew = base.crew.map((c, idx) => ({
+      ...c,
+      owned: idx < 6,
+      stars: 2 + (idx % 3),
+      assignedFloor: idx < 6 ? (`b${Math.min(depth, idx + 1)}` as UndergroundFloorId) : ("" as const),
+    }));
+    return {
+      targetUserId,
+      name: targetName || `极客堡主 ${targetUserId}`,
+      era,
+      eraTitle: ERA_TITLES[era - 1] || ERA_TITLES[0],
+      prosperity: 1450 + (hash % 1400),
+      deepestCode: `B${depth}`,
+      hourlyYield: 260 + (hash % 180),
+      advisorVipId: advisor.id,
+      helpedToday: this.local.helpedTargetsToday.includes(targetUserId),
+      helpsRemainingToday: Math.max(0, 3 - this.local.helpedTargetsToday.length),
+      floors,
+      crew,
+      vips: base.vips,
+    };
+  }
+
+  async fetchNeighborBunker(targetUserId: number | string, targetName = ""): Promise<{ ok: boolean; message: string; neighbor: NeighborBunkerSnapshot | null }> {
+    const tid = String(targetUserId);
+    if (this.supportsServerBunker) {
+      try {
+        const q = new URLSearchParams({ targetUserId: tid, targetName }).toString();
+        const res = await fetch(this.url(`/api/v1/game/bunker/visit?${q}`), { credentials: "include", headers: this.headers() });
+        const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!res.ok || body.success === false) {
+          return { ok: false, message: String(body.message || "无法访问该地堡"), neighbor: null };
+        }
+        return { ok: true, message: "", neighbor: body.data as NeighborBunkerSnapshot };
+      } catch {
+        // fallback to demo neighbor
+      }
+    }
+    return { ok: true, message: "", neighbor: this.buildDemoNeighbor(tid, targetName) };
+  }
+
+  async helpNeighbor(targetUserId: number | string, targetName = ""): Promise<{
+    ok: boolean;
+    message: string;
+    neighbor: NeighborBunkerSnapshot | null;
+    data: BunkerAppData;
+  }> {
+    const tid = String(targetUserId);
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/visit/help", { targetUserId: tid, targetName });
+      if (!ok) return { ok: false, message: String(body.message || "互助失败"), neighbor: null, data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      const ticketStr = d.gotTicket ? " + 1 扭蛋币" : "";
+      return {
+        ok: true,
+        message: `互助成功，获得 +${d.awardedPoints} 积分${ticketStr}（今日余 ${d.helpsRemainingToday} 次）`,
+        neighbor: d.neighbor as NeighborBunkerSnapshot,
+        data: this.mapServerView(d.engagement as Record<string, unknown>),
+      };
+    }
+    if (this.local.helpedTargetsToday.includes(tid)) {
+      return { ok: false, message: "今天已经给这位邻居投喂过啦", neighbor: this.buildDemoNeighbor(tid, targetName), data: this.buildLocalAppData() };
+    }
+    if (this.local.helpedTargetsToday.length >= 3) {
+      return { ok: false, message: "今日 3 次邻里互助已用完", neighbor: this.buildDemoNeighbor(tid, targetName), data: this.buildLocalAppData() };
+    }
+    this.local.helpedTargetsToday.push(tid);
+    const pts = Math.round(18 * (this.local.advisorVipId === "doubao" ? 1.5 : 1.0));
+    const gotTicket = Math.random() < 0.35;
+    if (gotTicket) this.local.gacha.tickets += 1;
+    this.addLocalPoints(pts);
+    this.addLocalSeasonXp(35);
+    saveLocal(this.local);
+    return {
+      ok: true,
+      message: `互助成功，获得 +${pts} 积分${gotTicket ? " + 1 扭蛋币" : ""}（今日余 ${3 - this.local.helpedTargetsToday.length} 次）`,
+      neighbor: this.buildDemoNeighbor(tid, targetName),
+      data: this.buildLocalAppData(),
+    };
+  }
+
+  async contributeWonder(stationTokens: number): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/wonder/contribute", { stationTokens });
+      if (!ok) return { ok: false, message: String(body.message || "投料失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return {
+        ok: true,
+        message: `共建投料 +25，获赠 ${d.shardName ? `${d.shardName}碎片 +1 与 ` : ""}+45 赛季经验`,
+        data: this.mapServerView(d.engagement as Record<string, unknown>),
+      };
+    }
+    if (this.local.points < 25) return { ok: false, message: "积分不足，共建投料需 25 积分", data: this.buildLocalAppData() };
+    this.local.points -= 25;
+    this.local.wonderContributed += 25;
+    const cids = Object.keys(this.local.crew);
+    const cid = cids[Math.floor(Math.random() * cids.length)];
+    if (cid) this.local.crew[cid].shards += 1;
+    this.addLocalSeasonXp(45);
+    saveLocal(this.local);
+    return { ok: true, message: "共建投料 +25，获赠小马碎片 +1 与 +45 赛季经验", data: this.buildLocalAppData() };
+  }
+
+  async claimWonderTier(tier: number, stationTokens: number): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/wonder/claim", { tier, stationTokens });
+      if (!ok) return { ok: false, message: String(body.message || "领取失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `领取奇观宝箱：${d.rewardSummary}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const cur = this.buildLocalAppData();
+    const tState = cur.bunker.wonder.tiers.find((t) => t.tier === tier);
+    const tDef = WONDER_TIERS.find((t) => t.tier === tier);
+    if (!tState?.reached || !tDef) return { ok: false, message: "奇观进度尚未达成", data: cur };
+    const wk = this.local.weekKey;
+    const list = this.local.claimedWonderTiers[wk] || [];
+    if (list.includes(tier)) return { ok: false, message: "已领取该阶段奇观奖励", data: cur };
+    list.push(tier);
+    this.local.claimedWonderTiers[wk] = list;
+    this.addLocalPoints(tDef.points);
+    this.local.gacha.tickets += tDef.tickets;
+    this.local.starCores += tDef.starCores;
+    this.local.totalStarCoresEarned += tDef.starCores;
+    this.addLocalSeasonXp(70);
+    saveLocal(this.local);
+    return { ok: true, message: `领取奇观宝箱：${tDef.rewardSummary}`, data: this.buildLocalAppData() };
   }
 }

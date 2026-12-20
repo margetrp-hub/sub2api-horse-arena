@@ -13,8 +13,15 @@ export type FloorId =
   | "b9"
   | "b10";
 export type UndergroundFloorId = Exclude<FloorId, "surface">;
-export type BunkerEventKind = "steam_vent" | "feed_coffee" | "mine_crystal" | "pet_cat";
+export type BunkerEventKind =
+  | "steam_vent"
+  | "feed_coffee"
+  | "mine_crystal"
+  | "pet_cat"
+  | "overload_429"
+  | "crawler_mole";
 export type Rarity = "R" | "SR" | "SSR";
+export type ChipSetId = "cryo" | "slacker" | "singularity";
 
 export interface FloorMilestoneInfo {
   targetLevel: number;
@@ -75,6 +82,8 @@ export interface ChipDef {
   id: string;
   name: string;
   rarity: Rarity;
+  setId: ChipSetId;
+  setName: string;
   effectLabel: string;
   floorPct: number;
   globalPct: number;
@@ -242,6 +251,10 @@ export interface AiVipDef {
   spriteIndex: number;
   accentColor: string;
   quote: string;
+  bondQuote: string;
+  favDrink: string;
+  advisorTitle: string;
+  advisorPassive: string;
   rewardPoints: number;
   rewardSummary: string;
 }
@@ -249,6 +262,109 @@ export interface AiVipDef {
 export interface AiVipState extends AiVipDef {
   metCount: number;
   met: boolean;
+  affinityXp: number;
+  affinityLevel: number;
+  nextAffinityXp: number;
+  canSignAdvisor: boolean;
+  isAdvisor: boolean;
+}
+
+export interface ChipSetResonanceState {
+  id: ChipSetId;
+  name: string;
+  equippedCount: number;
+  tier2Active: boolean;
+  tier4Active: boolean;
+  bonusSummary: string;
+}
+
+export interface CrewSynergyState {
+  id: string;
+  name: string;
+  crewIds: [string, string];
+  crewNames: [string, string];
+  bonusPct: number;
+  desc: string;
+  banter: [string, string];
+  activeFloor: UndergroundFloorId | "";
+  active: boolean;
+}
+
+export interface FeverState {
+  active: boolean;
+  until: number;
+  remainingSec: number;
+  multiplier: number;
+  stressTestsToday: number;
+  freeAvailable: boolean;
+  nextCost: number;
+}
+
+export interface AlchemyPillDef {
+  id: string;
+  name: string;
+  rarity: Rarity;
+  summary: string;
+  flavor: string;
+}
+
+export interface AlchemyPillState extends AlchemyPillDef {
+  discovered: boolean;
+  count: number;
+}
+
+export interface AlchemyState {
+  brewsToday: number;
+  maxDailyBrews: number;
+  freeAvailable: boolean;
+  nextCost: number;
+  activeBuffUntil: number;
+  activeBuffPct: number;
+  discoveredCount: number;
+  totalRecipes: number;
+  codexBonusPct: number;
+  recipes: AlchemyPillState[];
+}
+
+export interface WeeklyWonderTierState {
+  tier: number;
+  target: number;
+  rewardSummary: string;
+  reached: boolean;
+  claimed: boolean;
+  claimable: boolean;
+}
+
+export interface WeeklyWonderState {
+  weekKey: string;
+  progress: number;
+  myContributed: number;
+  contributeCost: number;
+  globalYieldPct: number;
+  tiers: WeeklyWonderTierState[];
+}
+
+export interface SocialVisitState {
+  helpsToday: number;
+  maxDailyHelps: number;
+  helpedTargetsToday: string[];
+  recentLogs: string[];
+}
+
+export interface NeighborBunkerSnapshot {
+  targetUserId: string;
+  name: string;
+  era: number;
+  eraTitle: string;
+  prosperity: number;
+  deepestCode: string;
+  hourlyYield: number;
+  advisorVipId: string;
+  helpedToday: boolean;
+  helpsRemainingToday: number;
+  floors: BunkerFloorState[];
+  crew: CrewMemberState[];
+  vips: AiVipState[];
 }
 
 export interface GachaRewardItem {
@@ -342,6 +458,14 @@ export interface BunkerOverview {
   season: SeasonPassState;
   expeditions: ExpeditionsState;
   achievements: AchievementsState;
+  advisorVipId: string;
+  fever: FeverState;
+  chipSets: ChipSetResonanceState[];
+  synergies: CrewSynergyState[];
+  alchemy: AlchemyState;
+  wonder: WeeklyWonderState;
+  social: SocialVisitState;
+  nightOwlActive: boolean;
 }
 
 export interface QuestItem {

@@ -259,3 +259,101 @@ test("multi-month progression: streak, season pass, expeditions, achievements, f
   assert.equal(relicRes.upgraded, true);
   assert.equal(relicRes.newLevel, 1);
 });
+
+test("6-pillar expanded gameplay: Fever 2x, AI Advisor, Crew Synergy, Chip Sets & Forge, Alchemy, Neighbor Visit & Wonder", async () => {
+  const store = createEngagementStore();
+  // 02:30 Shanghai time (18:30 UTC prev day) -> triggers Night Owl +15%
+  const tNight = new Date("2026-12-19T18:30:00Z");
+
+  // Give player u:101 ample points via weekly station milestones to test all systems cleanly
+  for (const ms of ["ms_5m", "ms_20m", "ms_60m", "ms_150m", "ms_400m", "ms_1b"]) {
+    store.claimStationMilestone("u:101", ms, 2_000_000_000, "王牌堡主", tNight);
+  }
+  // Create real neighbor u:202
+  store.checkin("u:202", "隔壁老马", tNight);
+
+  const baseView = store.getView("u:101", "王牌堡主", tNight);
+  assert.equal(baseView.bunker.nightOwlActive, true);
+  const preFeverYield = baseView.bunker.hourlyYield;
+
+  // 1. Stress Test activates 10m 2x Fever Overdrive and doubles hourlyYield!
+  const stress = store.startStressTest("u:101", "王牌堡主", tNight);
+  assert.equal(stress.started, true);
+  assert.equal(stress.cost, 0);
+  assert.equal(stress.engagement.bunker.fever.active, true);
+  assert.equal(stress.engagement.bunker.hourlyYield, preFeverYield * 2);
+
+  // Crisis event overload_429 works & benefits from 2x Fever
+  const crisis = store.handleBunkerEvent("u:101", "overload_429", "王牌堡主", tNight);
+  assert.ok(crisis.awardedPoints >= 16);
+
+  // 2. AI Squad Affinity & B1 Chief Resident Advisor signing (cmei -> -8% build discount & +15% yield)
+  assert.throws(() => store.setAdvisorVip("u:101", "cmei", "王牌堡主", tNight));
+  store.giftAiVip("u:101", "cmei", "王牌堡主", tNight);
+  const g2 = store.giftAiVip("u:101", "cmei", "王牌堡主", tNight);
+  assert.ok(g2.affinityLevel >= 3);
+  assert.equal(g2.canSignAdvisor, true);
+  const adv = store.setAdvisorVip("u:101", "cmei", "王牌堡主", tNight);
+  assert.equal(adv.advisorVipId, "cmei");
+  assert.equal(adv.engagement.bunker.advisorVipId, "cmei");
+
+  // 3. Crew Duo Synergy: upgrade B1 to Lv.3 (2 crew slots), recruit code_xiaoma, pair with tea_ju on B1 -> syn_tea_code active!
+  store.upgradeFloor("u:101", "b1", "王牌堡主", tNight);
+  store.upgradeFloor("u:101", "b1", "王牌堡主", tNight);
+  store.recruitCrew("u:101", "code_xiaoma", "王牌堡主", tNight);
+  store.assignCrew("u:101", "tea_ju", "b1", "王牌堡主", tNight);
+  const synRes = store.assignCrew("u:101", "code_xiaoma", "b1", "王牌堡主", tNight);
+  const teaSyn = synRes.engagement.bunker.synergies.find((s) => s.id === "syn_tea_code");
+  assert.equal(teaSyn.active, true);
+  assert.equal(teaSyn.activeFloor, "b1");
+
+  // 4. Alchemy Furnace: 1st brew free, unlocks recipe in codex (+2% permanent yield)
+  const brew1 = store.brewAlchemy("u:101", { temp: "strict", context: "2m", batch: "steady" }, "王牌堡主", tNight);
+  assert.equal(brew1.brewed, true);
+  assert.equal(brew1.isNew, true);
+  assert.equal(brew1.engagement.bunker.alchemy.discoveredCount, 1);
+  assert.equal(brew1.engagement.bunker.alchemy.codexBonusPct, 2);
+
+  // 5. Neighbor Visit & Mutual Help: visit u:202, help u:202 -> visitor gets points & u:202 receives +15 pts + neighborLog!
+  const nb = store.getNeighborBunker("u:101", "202", "隔壁老马", tNight);
+  assert.equal(nb.name, "隔壁老马");
+  assert.equal(nb.helpedToday, false);
+  const help = store.helpNeighbor("u:101", "202", "隔壁老马", "王牌堡主", tNight);
+  assert.equal(help.helped, true);
+  assert.equal(help.neighbor.helpedToday, true);
+  const u202View = store.getView("u:202", "隔壁老马", tNight);
+  assert.equal(u202View.gamePoints, 80 + 15 + 15); // 80 start + 15 checkin + 15 neighbor gift!
+  assert.equal(u202View.bunker.social.recentLogs.length, 1);
+
+  // 6. Server-wide Weekly Wonder contribute & tier 1 chest claim via HTTP routes
+  const app = createApp(
+    { source: "newapi", host: "127.0.0.1", port: 0, baseUrl: "", accessToken: "", userId: "", timeoutMs: 1000, cacheMs: 1000, timezoneOffsetMinutes: 480, corsOrigins: ["*"] },
+    async () => [],
+    async () => ({ id: 101, name: "王牌堡主" }),
+    undefined,
+    undefined,
+    store,
+  );
+  await withServer(app, async (base) => {
+    const contrib = await (await fetch(`${base}/api/v1/game/bunker/wonder/contribute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stationTokens: 500_000_000 }),
+    })).json();
+    assert.equal(contrib.success, true);
+    assert.ok(contrib.data.engagement.bunker.wonder.progress >= 1000);
+
+    const claimW = await (await fetch(`${base}/api/v1/game/bunker/wonder/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier: 1, stationTokens: 500_000_000 }),
+    })).json();
+    assert.equal(claimW.success, true);
+    assert.equal(claimW.data.claimed, true);
+
+    const visitHttp = await (await fetch(`${base}/api/v1/game/bunker/visit?targetUserId=999&targetName=路人大佬`)).json();
+    assert.equal(visitHttp.success, true);
+    assert.equal(visitHttp.data.name, "路人大佬");
+    assert.ok(visitHttp.data.floors.length === 11);
+  });
+});
