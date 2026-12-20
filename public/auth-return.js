@@ -3,7 +3,7 @@
   const key = "oh-haolema:login-return";
   const source = document.currentScript?.dataset.source;
   if (source !== "newapi" && source !== "sub2api") return;
-  const paths = new Set(["/game/", "/game/index.html", "/game/game.html", "/game/lottery.html", "/game/station.html"]);
+  const paths = new Set(["/game/", "/game/index.html", "/game/bunker.html", "/game/pixel.html", "/game/game.html", "/game/lottery.html", "/game/station.html"]);
   const landings = new Set(["/dashboard", "/admin/dashboard"]);
   let pending;
   try { pending = JSON.parse(sessionStorage.getItem(key) || "null"); } catch { /* URL fallback below. */ }

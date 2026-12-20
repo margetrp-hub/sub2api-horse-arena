@@ -1,0 +1,1571 @@
+import "./bunker.css";
+import { BunkerCanvas } from "./BunkerCanvas";
+import { buildStationMilestones, computeOverclock } from "./catalog";
+import { BunkerGatewayClient } from "./gatewayClient";
+import { uiIcon } from "./icons";
+import { BunkerSoundEngine } from "./sound";
+import type {
+  BunkerAppData,
+  BunkerRankingSnapshot,
+  FloorId,
+  GachaRewardItem,
+  RankingPeriod,
+  UndergroundFloorId,
+} from "./types";
+
+type ActivePanel = "none" | "build" | "crew" | "gacha" | "ranking" | "quests" | "codex";
+type BuildTab = "floors" | "tech" | "prestige";
+type CrewTab = "roster" | "vips" | "expeditions";
+type RankTab = "tokens" | "bunker" | "milestones";
+type QuestTab = "daily" | "season" | "achievements";
+type CodexTab = "overclock" | "chips" | "collection";
+
+const MODE_LABELS: Record<string, string> = {
+  "sub2api-embedded": "Sub2API 实时",
+  sub2api: "Sub2API 实时",
+  newapi: "NewAPI 实时",
+  demo: "演示模式",
+};
+
+function esc(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+function fmtDuration(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}时${String(m).padStart(2, "0")}分`;
+  return `${m}分${String(r).padStart(2, "0")}秒`;
+}
+
+const COW_BOSS_MASCOT_SVG = `
+<svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+  <path d="M9 14c-3-3-3-7 0-9 1 3 3 4 5 5M31 14c3-3 3-7 0-9-1 3-3 4-5 5" stroke="#f2cf84" stroke-width="2" stroke-linecap="round"/>
+  <rect x="9" y="10" width="22" height="20" rx="9" fill="#f7efe0" stroke="#341d15" stroke-width="1.6"/>
+  <path d="M10 14c4 0 6 3 5 6h-5zM25 12c3 0 5 2 5 5h-5z" fill="#3a322d"/>
+  <rect x="11" y="17" width="8" height="4.5" rx="1.8" fill="#1c222e"/>
+  <rect x="21" y="17" width="8" height="4.5" rx="1.8" fill="#1c222e"/>
+  <path d="M19 19h2" stroke="#1c222e" stroke-width="1.6"/>
+  <rect x="13" y="24" width="14" height="7" rx="3.5" fill="#ebb2b8" stroke="#341d15" stroke-width="1.4"/>
+  <circle cx="17" cy="27.5" r="1.1" fill="#341d15"/>
+  <circle cx="23" cy="27.5" r="1.1" fill="#341d15"/>
+  <path d="M14 33c4 2.5 8 2.5 12 0" stroke="#e8b55c" stroke-width="2.2" stroke-linecap="round"/>
+</svg>`;
+
+class BunkerGameApp {
+  private readonly gateway = new BunkerGatewayClient();
+  private readonly sound = new BunkerSoundEngine();
+  private canvas!: BunkerCanvas;
+
+  private appData: BunkerAppData | null = null;
+  private ranking: BunkerRankingSnapshot | null = null;
+  private period: RankingPeriod = "week";
+  private activePanel: ActivePanel = "none";
+  private buildTab: BuildTab = "floors";
+  private crewTab: CrewTab = "roster";
+  private rankTab: RankTab = "tokens";
+  private questTab: QuestTab = "daily";
+  private codexTab: CodexTab = "overclock";
+  private selectedFloor: FloorId | null = null;
+  private busyAction = false;
+  private loadError = "";
+
+  private gachaSpinning = false;
+  private lastGachaRewards: GachaRewardItem[] = [];
+  private toastTimer = 0;
+
+  constructor(private readonly root: HTMLElement) {
+    this.mountShell();
+    this.initCanvas();
+    this.bindEvents();
+    this.installDebugHook();
+    void this.bootstrap();
+  }
+
+  private mountShell(): void {
+    this.root.innerHTML = `
+      <div class="bunker-viewport">
+        <div class="bunker-stage-host" data-stage-host></div>
+
+        <header class="hud-top">
+          <div class="hud-group">
+            <div class="brass-panel brand-plaque">
+              <span class="brand-emblem">OH!</span>
+              <div class="brand-title">
+                <span class="brand-name">薅乐马算力地堡</span>
+                <span class="brand-status">
+                  <i class="live-dot" data-live-dot></i>
+                  <span data-mode-text>载入中</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="brass-panel gauge-strip">
+              <button type="button" class="gauge-cell" data-open="build" title="地堡积分与建设">
+                ${uiIcon("coin", 15)}
+                <span class="gauge-num" data-hud-points>--</span>
+                <span class="gauge-label" data-hud-unit>积分</span>
+              </button>
+              <button type="button" class="gauge-cell" data-open="build" title="地堡深度与繁荣度">
+                ${uiIcon("layers", 15)}
+                <span class="gauge-num" data-hud-depth>B2</span>
+                <span class="gauge-label">繁荣 <span data-hud-prosperity>0</span></span>
+              </button>
+              <button type="button" class="gauge-cell" data-open="codex" title="个人 Token 算力超频与荣誉工牌">
+                ${uiIcon("bolt", 15)}
+                <span class="gauge-num is-cyan" data-hud-tokens>--</span>
+                <span class="overclock-pill" data-hud-overclock>1.0x</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="hud-group">
+            <button type="button" class="collect-btn" data-collect-idle disabled>
+              ${uiIcon("crate", 15)}
+              <span data-collect-label>暂无离线产出</span>
+            </button>
+            <button type="button" class="brass-panel square-btn" data-toggle-sound title="开关音效" aria-label="开关音效">
+              ${uiIcon("soundOff", 16)}
+            </button>
+            <button type="button" class="brass-panel square-btn" data-open="codex" title="图鉴与超频工牌" aria-label="图鉴与超频工牌">
+              ${uiIcon("codex", 16)}
+            </button>
+          </div>
+        </header>
+
+        <aside class="brass-panel floor-inspector" data-floor-inspector hidden></aside>
+
+        <footer class="hud-bottom">
+          <div class="hud-bottom-left">
+            <div class="brass-panel telemetry-card" data-open="quests">
+              <div class="telemetry-row">
+                <span>放置产出</span>
+                <span class="telemetry-val" data-stat-yield>+0/时</span>
+              </div>
+              <div class="telemetry-row">
+                <span>常驻倍率</span>
+                <span class="telemetry-val" data-stat-codex>+0%</span>
+              </div>
+              <div class="telemetry-row">
+                <span>月度赛季</span>
+                <span class="telemetry-val" data-stat-season>Lv.0/30</span>
+              </div>
+            </div>
+          </div>
+
+          <nav class="brass-panel brass-dock" aria-label="地堡功能导航">
+            <button type="button" class="dock-btn" data-dock="build">
+              ${uiIcon("pickaxe", 18)}
+              <span>建设</span>
+              <i class="dock-badge" data-build-badge hidden>0</i>
+            </button>
+            <button type="button" class="dock-btn" data-dock="crew">
+              ${uiIcon("crew", 18)}
+              <span>马团</span>
+              <i class="dock-badge" data-vip-badge hidden>0</i>
+            </button>
+            <button type="button" class="dock-btn" data-dock="gacha">
+              ${uiIcon("gacha", 18)}
+              <span>扭蛋</span>
+              <i class="dock-badge" data-gacha-badge hidden>0</i>
+            </button>
+            <button type="button" class="dock-btn" data-dock="ranking">
+              ${uiIcon("trophy", 18)}
+              <span>榜单</span>
+            </button>
+            <button type="button" class="dock-btn" data-dock="quests">
+              ${uiIcon("tasks", 18)}
+              <span>任务</span>
+              <i class="dock-badge" data-quest-badge hidden>0</i>
+            </button>
+          </nav>
+
+          <div class="hud-bottom-right">
+            <div class="brass-panel zoom-bar" role="group" aria-label="视角缩放">
+              <button type="button" class="zoom-btn" data-zoom="-" aria-label="缩小">${uiIcon("zoomOut", 15)}</button>
+              <button type="button" class="zoom-btn" data-zoom="reset" aria-label="复位">${uiIcon("reset", 15)}</button>
+              <button type="button" class="zoom-btn" data-zoom="+" aria-label="放大">${uiIcon("zoomIn", 15)}</button>
+            </div>
+          </div>
+        </footer>
+
+        <div class="modal-backdrop" data-modal-backdrop hidden>
+          <div class="brass-panel brass-modal" role="dialog" aria-modal="true">
+            <div class="modal-header">
+              <h2 data-modal-title>地堡蓝图</h2>
+              <button type="button" class="close-btn" data-close-modal aria-label="关闭">${uiIcon("close", 14)}</button>
+            </div>
+            <div class="modal-body" data-modal-body></div>
+          </div>
+        </div>
+
+        <div class="brass-panel toast-banner" data-toast role="status" hidden></div>
+      </div>
+    `;
+  }
+
+  private initCanvas(): void {
+    const host = this.root.querySelector<HTMLElement>("[data-stage-host]")!;
+    this.canvas = new BunkerCanvas(host, {
+      onSelectFloor: (floorId) => {
+        this.sound.playClick();
+        this.selectedFloor = floorId;
+        this.renderInspector();
+      },
+      onTriggerEvent: (kind, x, y) => {
+        if (kind === "pet_cat") this.sound.playMeow();
+        else if (kind === "steam_vent") this.sound.playSteam();
+        else this.sound.playCoin();
+
+        void this.gateway.triggerEvent(kind).then((res) => {
+          this.appData = res.data;
+          this.syncCanvas();
+          this.updateHud();
+          const suffix = res.awarded > 0 ? `${res.critical ? "暴击 x2 " : ""}+${res.awarded}` : "已达上限";
+          this.canvas.spawnFloater(x, y, `${res.label} ${suffix}`, res.critical ? "#ffd866" : "#ffe27a");
+          this.showToast(res.awarded > 0 ? `${res.critical ? "超频暴击 x2 " : ""}${res.label}，获得 ${res.awarded} 积分` : "今日事件奖励已领满");
+        });
+      },
+      onClickBoss: (hits) => {
+        this.sound.playClick();
+        if (hits === 10) {
+          void this.gateway.claimBossEgg(hits).then((res) => {
+            this.appData = res.data;
+            this.updateHud();
+            if (res.awarded > 0) {
+              this.sound.playCoin();
+              this.showToast(`牛老板巡检任务达成，获得 ${res.awarded} 积分`);
+            }
+          });
+        } else if (hits < 10) {
+          this.showToast(`汇报进度 ${hits}/10`);
+        }
+      },
+      onClickGacha: () => {
+        this.sound.playClick();
+        this.openPanel("gacha");
+      },
+      onGreetVip: (vipId, fromInvite, x, y) => {
+        this.sound.playUpgrade();
+        void this.gateway.greetAiVip(vipId, fromInvite).then((res) => {
+          this.appData = res.data;
+          this.syncCanvas();
+          this.updateHud();
+          if (this.activePanel !== "none") this.renderPanel();
+          if (res.ok) {
+            const label = res.extra ? `+${res.awarded} 积分 ${res.extra}` : `+${res.awarded} 积分`;
+            this.canvas.spawnFloater(x, y, `${res.name} ${label}`, "#7eeeff");
+            this.showToast(`接待「${res.name}」成功：+${res.awarded} 积分${res.extra ? `，${res.extra}` : ""}`);
+          } else {
+            this.showToast(res.extra || "接待失败");
+          }
+        });
+      },
+    });
+  }
+
+  private bindEvents(): void {
+    this.root.querySelectorAll<HTMLElement>("[data-open]").forEach((el) => {
+      el.addEventListener("click", () => {
+        this.sound.playClick();
+        this.openPanel(el.dataset.open as ActivePanel);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>("[data-dock]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.sound.playClick();
+        const target = btn.dataset.dock as ActivePanel;
+        if (this.activePanel === target) this.closePanel();
+        else this.openPanel(target);
+      });
+    });
+
+    this.root.querySelector("[data-collect-idle]")?.addEventListener("click", () => {
+      if (this.busyAction) return;
+      this.busyAction = true;
+      void this.gateway
+        .collectIdle()
+        .then((res) => {
+          this.appData = res.data;
+          this.syncCanvas();
+          this.updateHud();
+          if (res.collected > 0) {
+            this.sound.playUpgrade();
+            this.canvas.celebrateFloor("b2", `${res.critical ? "超级暴击 x2 " : "收取离线产出 "}+${res.collected}`, res.critical ? "#ffd866" : "#57d68d");
+            this.showToast(`${res.critical ? "触发超频暴击 x2，双倍" : "已"}收取离线产出 ${res.collected} 积分（+25 赛季经验）`);
+          }
+        })
+        .finally(() => {
+          this.busyAction = false;
+        });
+    });
+
+    this.root.querySelector<HTMLButtonElement>("[data-toggle-sound]")?.addEventListener("click", (e) => {
+      const muted = this.sound.toggleMute();
+      (e.currentTarget as HTMLElement).innerHTML = muted ? uiIcon("soundOff", 16) : uiIcon("soundOn", 16);
+      this.showToast(muted ? "音效已关闭" : "音效已开启");
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>("[data-zoom]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.sound.playClick();
+        const act = btn.dataset.zoom;
+        if (act === "+") this.canvas.adjustZoom(0.18);
+        else if (act === "-") this.canvas.adjustZoom(-0.18);
+        else this.canvas.resetCamera();
+      });
+    });
+
+    const backdrop = this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!;
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) this.closePanel();
+    });
+    this.root.querySelector("[data-close-modal]")?.addEventListener("click", () => this.closePanel());
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        this.closePanel();
+        this.selectedFloor = null;
+        this.canvas.setSelectedFloor(null);
+        this.renderInspector();
+      }
+    });
+  }
+
+  private installDebugHook(): void {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("test") !== "1") return;
+    (window as unknown as Record<string, unknown>).__bunkerDebug = {
+      getState: () => ({
+        mode: this.gateway.getCapabilities().mode,
+        points: this.appData?.points ?? 0,
+        deepestCode: this.appData?.bunker.deepestCode ?? "",
+        totalFloors: this.appData?.bunker.totalFloors ?? 0,
+        crewOwned: this.appData?.bunker.crew.filter((c) => c.owned).length ?? 0,
+        chipsOwned: this.appData?.bunker.chips.filter((c) => c.owned).length ?? 0,
+        vipsMet: this.appData?.bunker.codex.vipsMet ?? 0,
+        gachaRolls: this.appData?.bunker.gacha.totalRolls ?? 0,
+        seasonLevel: this.appData?.bunker.season.level ?? 0,
+        seasonXp: this.appData?.bunker.season.xp ?? 0,
+        era: this.appData?.bunker.prestige.era ?? 1,
+        achievementsTotal: this.appData?.bunker.achievements.totalCount ?? 0,
+        activeExpeditions: this.appData?.bunker.expeditions.active.length ?? 0,
+        canvas: this.canvas.getDebugSnapshot(),
+      }),
+      openPanel: (p: ActivePanel) => this.openPanel(p),
+      selectFloor: (f: FloorId) => {
+        this.selectedFloor = f;
+        this.canvas.setSelectedFloor(f);
+        this.renderInspector();
+      },
+      focusFloor: (f: FloorId) => {
+        this.selectedFloor = f;
+        this.canvas.focusFloor(f);
+        this.renderInspector();
+      },
+      spawnEvent: () => this.canvas.forceSpawnEvent(),
+      spawnVip: (vipId?: string, floorId?: UndergroundFloorId) => this.canvas.summonAiVip(vipId, false, floorId),
+    };
+  }
+
+  private async bootstrap(): Promise<void> {
+    await this.gateway.discover();
+    await this.refreshAll();
+    window.setInterval(() => {
+      if (!document.hidden) void this.refreshRankingOnly();
+    }, 30000);
+    window.setInterval(() => {
+      if (!document.hidden && this.activePanel === "crew" && this.crewTab === "expeditions" && this.appData && this.appData.bunker.expeditions.active.length > 0) {
+        void this.gateway.fetchBunker().then((d) => {
+          this.appData = d;
+          this.updateHud();
+          if (this.activePanel === "crew" && this.crewTab === "expeditions") this.renderPanel();
+        });
+      }
+    }, 1000);
+  }
+
+  private async refreshAll(): Promise<void> {
+    this.loadError = "";
+    try {
+      const [bunkerData, ranking] = await Promise.all([
+        this.gateway.fetchBunker(),
+        this.gateway.fetchRanking(this.period),
+      ]);
+      this.appData = bunkerData;
+      this.ranking = ranking;
+      this.syncCanvas();
+      this.updateHud();
+      this.renderInspector();
+      if (this.activePanel !== "none") this.renderPanel();
+    } catch {
+      this.loadError = "状态刷新失败";
+      this.updateHud();
+    }
+  }
+
+  private async refreshRankingOnly(): Promise<void> {
+    this.ranking = await this.gateway.fetchRanking(this.period);
+    this.syncCanvas();
+    this.updateHud();
+    if (this.activePanel === "ranking" || this.activePanel === "codex") this.renderPanel();
+  }
+
+  private getOverclock() {
+    const personal = this.ranking?.personalTokens ?? 0;
+    const chipBonus = this.appData?.bunker.overclockChipBonus ?? 0;
+    return computeOverclock(personal, chipBonus);
+  }
+
+  private syncCanvas(): void {
+    if (!this.appData) return;
+    const oc = this.getOverclock();
+    this.canvas.setState(
+      this.appData.bunker.floors,
+      this.appData.bunker.crew,
+      this.appData.bunker.vips,
+      this.ranking?.totalTokens ?? 1_000_000,
+      oc.totalMultiplier,
+    );
+  }
+
+  private updateHud(): void {
+    const cap = this.gateway.getCapabilities();
+    const dot = this.root.querySelector<HTMLElement>("[data-live-dot]");
+    const modeText = this.root.querySelector<HTMLElement>("[data-mode-text]");
+    if (dot) dot.classList.toggle("is-demo", !cap.live);
+    if (modeText) modeText.textContent = this.loadError || (MODE_LABELS[cap.mode] ?? cap.mode);
+
+    const data = this.appData;
+    const b = data?.bunker;
+    const oc = this.getOverclock();
+    const boostedYield = Math.round((b?.hourlyYield ?? 0) * oc.totalMultiplier);
+
+    const setText = (sel: string, val: string) => {
+      const el = this.root.querySelector(sel);
+      if (el) el.textContent = val;
+    };
+    setText("[data-hud-points]", String(data?.points ?? 0));
+    setText("[data-hud-unit]", data?.pointsLabel ?? "积分");
+    setText("[data-hud-depth]", b?.deepestCode ?? "B1");
+    setText("[data-hud-prosperity]", String(b?.prosperity ?? 0));
+    setText("[data-hud-tokens]", fmtTokens(this.ranking?.totalTokens ?? 0));
+    setText("[data-hud-overclock]", `${oc.totalMultiplier}x`);
+    setText("[data-stat-yield]", `+${boostedYield}/时`);
+    setText("[data-stat-codex]", `+${b?.codex.permanentBonusPct ?? 0}%`);
+    setText("[data-stat-season]", b ? `Lv.${b.season.level}/${b.season.maxLevel}` : "Lv.0/30");
+
+    const collectBtn = this.root.querySelector<HTMLButtonElement>("[data-collect-idle]");
+    const collectLabel = this.root.querySelector<HTMLElement>("[data-collect-label]");
+    const pending = b?.pendingCollect ?? 0;
+    if (collectBtn && collectLabel) {
+      collectBtn.disabled = pending <= 0 || this.busyAction;
+      collectLabel.textContent = pending > 0 ? `收取产出 +${pending}` : "暂无离线产出";
+    }
+
+    const bBadge = this.root.querySelector<HTMLElement>("[data-build-badge]");
+    if (bBadge && b) {
+      const nextLocked = b.floors.find((f) => !f.unlocked);
+      const canDigNext = Boolean(nextLocked && (data?.points ?? 0) >= nextLocked.discountedUnlockCost);
+      const bCount = (b.prestige.canAscend ? 1 : 0) + (canDigNext ? 1 : 0);
+      bBadge.hidden = bCount === 0;
+      bBadge.textContent = b.prestige.canAscend ? "升" : String(bCount);
+    }
+
+    const qBadge = this.root.querySelector<HTMLElement>("[data-quest-badge]");
+    if (qBadge && data && b) {
+      const rem =
+        Math.max(0, data.totalQuestCount - data.completedQuestCount) +
+        b.season.claimableCount +
+        b.achievements.claimableCount;
+      qBadge.hidden = rem === 0;
+      qBadge.textContent = String(rem);
+    }
+    const gBadge = this.root.querySelector<HTMLElement>("[data-gacha-badge]");
+    if (gBadge && b) {
+      gBadge.hidden = b.gacha.tickets <= 0;
+      gBadge.textContent = String(b.gacha.tickets);
+    }
+    const vBadge = this.root.querySelector<HTMLElement>("[data-vip-badge]");
+    if (vBadge && b) {
+      const vTotal = b.vipInvites + b.expeditions.readyCount;
+      vBadge.hidden = vTotal <= 0;
+      vBadge.textContent = String(vTotal);
+    }
+
+    this.root.querySelectorAll<HTMLButtonElement>("[data-dock]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.dock === this.activePanel);
+    });
+  }
+
+  private renderInspector(): void {
+    const el = this.root.querySelector<HTMLElement>("[data-floor-inspector]")!;
+    if (!this.selectedFloor || !this.appData) {
+      el.hidden = true;
+      return;
+    }
+    const floor = this.appData.bunker.floors.find((f) => f.id === this.selectedFloor);
+    if (!floor) {
+      el.hidden = true;
+      return;
+    }
+
+    el.hidden = false;
+    const pts = this.appData.points;
+    const canUnlock = !floor.unlocked && pts >= floor.discountedUnlockCost && !this.busyAction;
+    const canUpgrade = floor.unlocked && floor.nextUpgradeCost !== null && pts >= floor.nextUpgradeCost && !this.busyAction;
+    const ownedChips = this.appData.bunker.chips.filter((c) => c.owned);
+    const assignedCrew = this.appData.bunker.crew.filter((c) => c.assignedFloor === floor.id);
+
+    const chipSlotsHtml =
+      floor.unlocked && floor.id !== "surface"
+        ? `<div class="slot-pills">
+            ${Array.from({ length: floor.chipSlots }, (_, slotIdx) => {
+              const curId = floor.equippedChipIds[slotIdx] || "";
+              return `<select class="slot-select" data-insp-chip="${floor.id}:${slotIdx}" aria-label="芯片槽 ${slotIdx + 1}">
+                <option value="">芯片槽 ${slotIdx + 1}（空）</option>
+                ${ownedChips
+                  .map(
+                    (c) => `<option value="${c.id}" ${c.id === curId ? "selected" : ""}>[${c.rarity}] ${esc(c.name)} Lv.${c.level}</option>`,
+                  )
+                  .join("")}
+              </select>`;
+            }).join("")}
+          </div>`
+        : "";
+
+    const crewPillsHtml =
+      floor.unlocked && floor.id !== "surface"
+        ? `<div class="slot-pills">
+            <span class="slot-chip ${assignedCrew.length > 0 ? "is-filled" : ""}">工位 ${assignedCrew.length}/${floor.crewSlots}</span>
+            ${assignedCrew.map((c) => `<span class="slot-chip is-filled">${esc(c.name)} ${c.stars}星</span>`).join("")}
+          </div>`
+        : "";
+
+    el.innerHTML = `
+      <div class="inspector-head">
+        <div>
+          <span class="floor-code">${esc(floor.code)} ${floor.unlocked ? `Lv.${floor.level}/${floor.maxLevel}` : "未开挖"}</span>
+          <div class="inspector-title">${esc(floor.name)}</div>
+        </div>
+        <button type="button" class="close-btn" data-close-inspector aria-label="关闭">${uiIcon("close", 13)}</button>
+      </div>
+
+      <div class="kv-line">
+        <span>当前形态与产出</span>
+        <strong>${esc(floor.tierName)} +${floor.unlocked ? floor.effectiveYield : floor.yieldPerLevel}/时</strong>
+      </div>
+      ${
+        floor.unlocked && floor.nextMilestone
+          ? `<div class="row-meta" style="margin-top:-2px;color:var(--ui-accent-cyan)">
+              距 Lv.${floor.nextMilestone.targetLevel} 产速 x${floor.nextMilestone.nextMult} 质变还差 ${floor.nextMilestone.levelsLeft} 级
+            </div>`
+          : ""
+      }
+
+      ${crewPillsHtml}
+      ${chipSlotsHtml}
+
+      ${
+        !floor.unlocked
+          ? `<button type="button" class="action-btn is-gold" data-do-unlock="${floor.id}" ${canUnlock ? "" : "disabled"}>
+              ${uiIcon("pickaxe", 14)}
+              <span>${pts >= floor.discountedUnlockCost ? `开挖 ${esc(floor.code)} (${floor.discountedUnlockCost} 积分)` : `积分不足 (需 ${floor.discountedUnlockCost})`}</span>
+            </button>`
+          : floor.nextUpgradeCost !== null
+            ? `<button type="button" class="action-btn is-gold" data-do-upgrade="${floor.id}" ${canUpgrade ? "" : "disabled"}>
+                ${uiIcon("upgrade", 14)}
+                <span>${pts >= floor.nextUpgradeCost ? `升至 Lv.${floor.level + 1} (${floor.nextUpgradeCost} 积分)` : `积分不足 (需 ${floor.nextUpgradeCost})`}</span>
+              </button>`
+            : `<button type="button" class="action-btn is-cyan" disabled>${uiIcon("spark", 14)}<span>已达满级 Lv.${floor.maxLevel}</span></button>`
+      }
+
+      <div style="display:flex;gap:6px">
+        ${floor.id === "b3" && floor.unlocked ? `<button type="button" class="action-btn is-ghost" style="flex:1" data-insp-gacha>${uiIcon("gacha", 14)}<span>扭蛋机</span></button>` : ""}
+        <button type="button" class="action-btn is-ghost" style="flex:1" data-insp-crew>${uiIcon("crew", 14)}<span>调配小马</span></button>
+        <button type="button" class="action-btn is-ghost" style="flex:1" data-insp-all>${uiIcon("layers", 14)}<span>蓝图</span></button>
+      </div>
+    `;
+
+    el.querySelector("[data-close-inspector]")?.addEventListener("click", () => {
+      this.selectedFloor = null;
+      this.canvas.setSelectedFloor(null);
+      this.renderInspector();
+    });
+    el.querySelector("[data-insp-all]")?.addEventListener("click", () => this.openPanel("build"));
+    el.querySelector("[data-insp-crew]")?.addEventListener("click", () => this.openPanel("crew"));
+    el.querySelector("[data-insp-gacha]")?.addEventListener("click", () => this.openPanel("gacha"));
+    el.querySelector("[data-do-unlock]")?.addEventListener("click", () => void this.handleUnlock(floor.id));
+    el.querySelector("[data-do-upgrade]")?.addEventListener("click", () => void this.handleUpgrade(floor.id));
+    el.querySelectorAll<HTMLSelectElement>("[data-insp-chip]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const [fid, idxStr] = sel.dataset.inspChip!.split(":");
+        void this.gateway.equipChip(fid as UndergroundFloorId, Number(idxStr), sel.value).then((res) => {
+          this.appData = res.data;
+          this.syncCanvas();
+          this.updateHud();
+          this.renderInspector();
+          this.showToast(res.message);
+        });
+      });
+    });
+  }
+
+  private async handleUnlock(floorId: FloorId): Promise<void> {
+    if (this.busyAction) return;
+    this.busyAction = true;
+    try {
+      const res = await this.gateway.unlockFloor(floorId);
+      this.appData = res.data;
+      this.syncCanvas();
+      this.updateHud();
+      this.renderInspector();
+      if (this.activePanel === "build") this.renderPanel();
+      if (res.ok) {
+        this.sound.playDig();
+        this.canvas.focusFloor(floorId);
+        this.canvas.celebrateFloor(floorId, `${floorId.toUpperCase()} 开挖完成`, "#ffd866");
+      }
+      this.showToast(res.message);
+    } finally {
+      this.busyAction = false;
+      this.renderInspector();
+      if (this.activePanel === "build") this.renderPanel();
+    }
+  }
+
+  private async handleUpgrade(floorId: FloorId): Promise<void> {
+    if (this.busyAction) return;
+    this.busyAction = true;
+    try {
+      const res = await this.gateway.upgradeFloor(floorId);
+      this.appData = res.data;
+      this.syncCanvas();
+      this.updateHud();
+      this.renderInspector();
+      if (this.activePanel === "build") this.renderPanel();
+      if (res.ok) {
+        this.sound.playUpgrade();
+        this.canvas.celebrateFloor(floorId, res.hitMilestone ? "质变产速跃迁" : "升级成功", res.hitMilestone ? "#ffd866" : "#5ce6ff");
+      }
+      this.showToast(res.message);
+    } finally {
+      this.busyAction = false;
+      this.renderInspector();
+      if (this.activePanel === "build") this.renderPanel();
+    }
+  }
+
+  private openPanel(panel: ActivePanel): void {
+    this.activePanel = panel;
+    this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!.hidden = panel === "none";
+    this.renderPanel();
+    this.updateHud();
+  }
+
+  private closePanel(): void {
+    this.activePanel = "none";
+    this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!.hidden = true;
+    this.updateHud();
+  }
+
+  private renderPanel(): void {
+    const titleEl = this.root.querySelector<HTMLElement>("[data-modal-title]")!;
+    const bodyEl = this.root.querySelector<HTMLElement>("[data-modal-body]")!;
+    const data = this.appData;
+    if (!data) return;
+
+    if (this.activePanel === "build") {
+      this.renderBuildPanel(titleEl, bodyEl, data);
+    } else if (this.activePanel === "crew") {
+      this.renderCrewPanel(titleEl, bodyEl, data);
+    } else if (this.activePanel === "gacha") {
+      this.renderGachaPanel(titleEl, bodyEl, data);
+    } else if (this.activePanel === "ranking") {
+      this.renderRankingPanel(titleEl, bodyEl, data);
+    } else if (this.activePanel === "quests") {
+      this.renderQuestsPanel(titleEl, bodyEl, data);
+    } else if (this.activePanel === "codex") {
+      this.renderCodexPanel(titleEl, bodyEl, data);
+    }
+  }
+
+  private renderBuildPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
+    titleEl.innerHTML = `${uiIcon("pickaxe", 16)}<span>地堡蓝图与纪元飞升</span>`;
+    const pr = data.bunker.prestige;
+    const pPct = Math.min(100, Math.round((data.bunker.prosperity / Math.max(1, pr.reqProsperity)) * 100));
+
+    bodyEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="tab-strip">
+          <button type="button" class="action-btn ${this.buildTab === "floors" ? "is-gold" : "is-ghost"}" data-btab="floors">${uiIcon("layers", 14)}<span>楼层 B1~B10</span></button>
+          <button type="button" class="action-btn ${this.buildTab === "tech" ? "is-gold" : "is-ghost"}" data-btab="tech">${uiIcon("flask", 14)}<span>地堡科技树</span></button>
+          <button type="button" class="action-btn ${this.buildTab === "prestige" ? "is-gold" : "is-ghost"}" data-btab="prestige">${uiIcon("spark", 14)}<span>纪元飞升 (星核 ${pr.starCores})</span></button>
+        </div>
+        <span style="font-size:var(--fs-sm);color:var(--ui-accent-gold);font-weight:600">可用 ${data.points} ${esc(data.pointsLabel)}</span>
+      </div>
+      ${
+        this.buildTab === "floors"
+          ? `<div class="grouped-list">
+              ${data.bunker.floors
+                .map((f) => {
+                  const btnHtml = !f.unlocked
+                    ? `<button type="button" class="action-btn is-gold" data-m-unlock="${f.id}" ${data.points >= f.discountedUnlockCost ? "" : "disabled"}>开挖 ${f.discountedUnlockCost}</button>`
+                    : f.nextUpgradeCost !== null
+                      ? `<button type="button" class="action-btn is-gold" data-m-upgrade="${f.id}" ${data.points >= f.nextUpgradeCost ? "" : "disabled"}>升 Lv.${f.level + 1} (${f.nextUpgradeCost})</button>`
+                      : `<span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan);font-weight:500">满级 Lv.${f.maxLevel}</span>`;
+                  const msHint = f.unlocked && f.nextMilestone ? `  距 Lv.${f.nextMilestone.targetLevel} 质变 x${f.nextMilestone.nextMult} 差 ${f.nextMilestone.levelsLeft} 级` : "";
+                  return `
+                    <div class="grouped-row">
+                      <div style="cursor:pointer" data-m-focus="${f.id}">
+                        <div class="row-title">
+                          <span class="floor-code">${esc(f.code)}</span>
+                          <span>${esc(f.name)}</span>
+                          <span style="font-size:var(--fs-sm);color:var(--ui-text-secondary)">${f.unlocked ? `Lv.${f.level}/${f.maxLevel} ${esc(f.tierName)}` : "未开挖"}</span>
+                        </div>
+                        <div class="row-meta">产出 +${f.unlocked ? f.effectiveYield : f.yieldPerLevel}/时${f.id !== "surface" && f.unlocked ? `  工位 ${f.assignedCrewIds.length}/${f.crewSlots}  芯片 ${f.equippedChipIds.length}/${f.chipSlots}` : ""}${msHint}</div>
+                      </div>
+                      <div>${btnHtml}</div>
+                    </div>`;
+                })
+                .join("")}
+            </div>`
+          : this.buildTab === "tech"
+            ? `<div class="grouped-list">
+                ${data.bunker.tech
+                  .map((t) => {
+                    const btn = t.nextCost !== null
+                      ? `<button type="button" class="action-btn is-gold" data-tech-up="${t.id}" ${data.points >= t.nextCost ? "" : "disabled"}>研发 (${t.nextCost})</button>`
+                      : `<span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan);font-weight:500">满级 Lv.${t.maxLevel}</span>`;
+                    return `
+                      <div class="grouped-row">
+                        <div>
+                          <div class="row-title">
+                            <span>${esc(t.name)}</span>
+                            <span class="floor-code">Lv.${t.level}/${t.maxLevel}</span>
+                          </div>
+                          <div class="row-meta">${esc(t.desc)}  当前：${esc(t.currentEffect)}</div>
+                        </div>
+                        <div>${btn}</div>
+                      </div>`;
+                  })
+                  .join("")}
+              </div>`
+            : `<div class="grouped-list">
+                <div class="grouped-row is-highlight">
+                  <div style="flex:1;min-width:0">
+                    <div class="row-title">
+                      <span class="floor-code">${esc(pr.eraTitle)}</span>
+                      <span style="color:var(--ui-accent-cyan);font-weight:600">星核 ${pr.starCores} 枚（常驻 +${pr.starCoreBonusPct}%）</span>
+                    </div>
+                    <div class="row-meta" style="margin-top:4px">
+                      飞升永久保留全部小马与星级、芯片、AI 天团图鉴、科技树、成就与勋章；仅重挖楼层并永久提升单层等级上限 +5 级与结算星核
+                    </div>
+                    <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${pPct}%"></div></div>
+                    <div class="row-meta" style="margin-top:4px">
+                      ${pr.canAscend ? `已满足飞升条件：立即飞升可获得 +${pr.ascendRewardCores} 枚星核与 +200 赛季经验` : `飞升门槛：繁荣度达 ${pr.reqProsperity}（当前 ${data.bunker.prosperity}）或开挖至 B${pr.reqUnderground}`}
+                    </div>
+                  </div>
+                  <button type="button" class="action-btn is-gold" data-do-ascend ${pr.canAscend ? "" : "disabled"}>
+                    ${pr.canAscend ? `飞升 +${pr.ascendRewardCores} 星核` : "未达门槛"}
+                  </button>
+                </div>
+                ${pr.relics
+                  .map((r) => {
+                    const btn = r.nextCost !== null
+                      ? `<button type="button" class="action-btn is-cyan" data-relic-up="${r.id}" ${pr.starCores >= r.nextCost ? "" : "disabled"}>强化 (${r.nextCost} 星核)</button>`
+                      : `<span style="font-size:var(--fs-sm);color:var(--ui-accent-gold);font-weight:600">满级 Lv.${r.maxLevel}</span>`;
+                    return `
+                      <div class="grouped-row">
+                        <div>
+                          <div class="row-title">
+                            <span>${esc(r.name)}</span>
+                            <span class="floor-code">Lv.${r.level}/${r.maxLevel}</span>
+                          </div>
+                          <div class="row-meta">${esc(r.desc)}  当前：${esc(r.currentEffect)}</div>
+                        </div>
+                        <div>${btn}</div>
+                      </div>`;
+                  })
+                  .join("")}
+              </div>`
+      }
+    `;
+
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-btab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.buildTab = btn.dataset.btab as BuildTab;
+        this.renderPanel();
+      });
+    });
+    bodyEl.querySelectorAll<HTMLElement>("[data-m-focus]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const fid = el.dataset.mFocus as FloorId;
+        this.closePanel();
+        this.canvas.focusFloor(fid);
+        this.selectedFloor = fid;
+        this.renderInspector();
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-m-unlock]").forEach((btn) => {
+      btn.addEventListener("click", () => void this.handleUnlock(btn.dataset.mUnlock as FloorId));
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-m-upgrade]").forEach((btn) => {
+      btn.addEventListener("click", () => void this.handleUpgrade(btn.dataset.mUpgrade as FloorId));
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-tech-up]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.upgradeTech(btn.dataset.techUp!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelector("[data-do-ascend]")?.addEventListener("click", () => {
+      void this.gateway.ascendBunker().then((res) => {
+        this.appData = res.data;
+        if (res.ok) {
+          this.sound.playUpgrade();
+          this.canvas.celebrateFloor("b1", "算力飞升 新纪元开启", "#ffd866");
+        }
+        this.syncCanvas();
+        this.updateHud();
+        this.renderInspector();
+        this.renderPanel();
+        this.showToast(res.message);
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-relic-up]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.upgradeRelic(btn.dataset.relicUp!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+  }
+
+  private renderCrewPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
+    titleEl.innerHTML = `${uiIcon("crew", 16)}<span>马团编制、AI 天团与地心远征</span>`;
+    const unlockedFloors = data.bunker.floors.filter((f) => f.unlocked && f.id !== "surface");
+    const activeBuff = data.bunker.activeVipBuffPct > 0 ? `生效中：+${data.bunker.activeVipBuffPct}%` : "暂无访客增益";
+    const exp = data.bunker.expeditions;
+    const idleCrew = data.bunker.crew.filter((c) => c.owned && !c.onExpedition);
+
+    bodyEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="tab-strip">
+          <button type="button" class="action-btn ${this.crewTab === "roster" ? "is-gold" : "is-ghost"}" data-ctab="roster">${uiIcon("crew", 14)}<span>小马派驻 (${data.bunker.codex.crewCollected}/${data.bunker.codex.crewTotal})</span></button>
+          <button type="button" class="action-btn ${this.crewTab === "vips" ? "is-gold" : "is-ghost"}" data-ctab="vips">${uiIcon("spark", 14)}<span>AI 天团串门 (${data.bunker.vipInvites})</span></button>
+          <button type="button" class="action-btn ${this.crewTab === "expeditions" ? "is-gold" : "is-ghost"}" data-ctab="expeditions">${uiIcon("pickaxe", 14)}<span>地心远征 (${exp.active.length}/${exp.maxSlots})</span></button>
+        </div>
+        <span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan)">${activeBuff}</span>
+      </div>
+      ${
+        this.crewTab === "roster"
+          ? `<div class="grouped-list">
+              ${data.bunker.crew
+                .map((c) => {
+                  const controls = !c.owned
+                    ? `<button type="button" class="action-btn is-gold" data-crew-recruit="${c.id}" ${data.points >= c.recruitCost ? "" : "disabled"}>招募 (${c.recruitCost})</button>`
+                    : `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+                        <select class="slot-select" data-crew-assign="${c.id}" aria-label="指派 ${esc(c.name)}">
+                          <option value="">自由巡逻</option>
+                          ${unlockedFloors
+                            .map((f) => `<option value="${f.id}" ${c.assignedFloor === f.id ? "selected" : ""}>${esc(f.code)} ${f.id === c.specialtyFloor || c.id === "star_admiral" ? "(专精)" : ""}</option>`)
+                            .join("")}
+                        </select>
+                        ${
+                          c.nextStarShards !== null
+                            ? `<button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:11px" data-crew-star="${c.id}" ${c.shards >= c.nextStarShards ? "" : "disabled"}>升星 ${c.shards}/${c.nextStarShards}</button>`
+                            : `<span style="font-size:11px;color:var(--ui-accent-gold);display:inline-flex;align-items:center;gap:3px">${uiIcon("star", 11)}<span>满星 5</span></span>`
+                        }
+                      </div>`;
+                  return `
+                    <div class="grouped-row ${c.resonating ? "is-highlight" : ""}">
+                      <div>
+                        <div class="row-title">
+                          <span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span>
+                          <span>${esc(c.name)}</span>
+                          <span style="font-size:var(--fs-sm);color:var(--ui-accent-gold);display:inline-flex;align-items:center;gap:3px">${c.owned ? `${uiIcon("star", 11)}<span>${c.stars}</span>` : "未招募"}</span>
+                          ${c.onExpedition ? `<span class="floor-code">远征中</span>` : ""}
+                        </div>
+                        <div class="row-meta">${esc(c.role)}  专精 ${c.specialtyFloor.toUpperCase()}  ${esc(c.trait)}  ${c.owned ? `当前加成 +${c.powerPct}%${c.resonating ? " (岗位共鸣)" : ""}` : `专精基础 +${c.specialtyBonus}%`}</div>
+                      </div>
+                      <div>${controls}</div>
+                    </div>`;
+                })
+                .join("")}
+            </div>`
+          : this.crewTab === "vips"
+            ? `<div class="kv-line" style="border-top:0;padding-top:0">
+                <span>手持 VIP 邀请函：${data.bunker.vipInvites} 张（可立刻请大咖坐电梯串门）</span>
+                <strong>已邂逅 ${data.bunker.codex.vipsMet}/${data.bunker.codex.vipsTotal}</strong>
+              </div>
+              <div class="grouped-list">
+                ${data.bunker.vips
+                  .map(
+                    (v) => `
+                    <div class="vip-card">
+                      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                        <img src="${(import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/")}assets/bunker-aaa/troupe/${v.id}.webp" alt="${esc(v.name)}" style="width:44px;height:44px;border-radius:8px;object-fit:cover;border:1px solid ${v.accentColor};flex-shrink:0" />
+                        <div style="min-width:0">
+                          <div class="row-title">
+                            <span style="color:${v.accentColor};font-weight:600">${esc(v.name)}</span>
+                            <span class="floor-code">${esc(v.title)}</span>
+                            <span style="font-size:11px;color:var(--ui-text-secondary)">${v.met ? `已来访 ${v.metCount} 次` : "尚未邂逅"}</span>
+                          </div>
+                          <div class="row-meta">「${esc(v.quote)}」</div>
+                          <div class="row-meta" style="color:var(--ui-accent-gold)">接待奖励：${esc(v.rewardSummary)}</div>
+                        </div>
+                      </div>
+                      <button type="button" class="action-btn is-gold" data-vip-summon="${v.id}" ${data.bunker.vipInvites > 0 ? "" : "disabled"}>邀请入场</button>
+                    </div>`,
+                  )
+                  .join("")}
+              </div>`
+            : `<div class="kv-line" style="border-top:0;padding-top:0">
+                <span>派小马定时外出探矿收菜，小马星级越高大成功 1.5x 概率越高</span>
+                <strong>进行中 ${exp.active.length}/${exp.maxSlots} 队</strong>
+              </div>
+              ${
+                exp.active.length > 0
+                  ? `<div class="grouped-list" style="margin-bottom:10px">
+                      ${exp.active
+                        .map(
+                          (a) => `
+                          <div class="grouped-row ${a.ready ? "is-highlight" : ""}">
+                            <div>
+                              <div class="row-title">
+                                <span class="floor-code">${esc(a.crewName)}</span>
+                                <span>${esc(a.missionName)}</span>
+                              </div>
+                              <div class="row-meta">${a.ready ? "已满载返航，立即开启战利品箱" : `预计返航倒计时：${fmtDuration(a.remainingSec)}`}</div>
+                            </div>
+                            <button type="button" class="action-btn ${a.ready ? "is-gold" : "is-ghost"}" data-exp-claim="${a.id}" ${a.ready ? "" : "disabled"}>
+                              ${a.ready ? "领取战利品" : fmtDuration(a.remainingSec)}
+                            </button>
+                          </div>`,
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+              <div class="grouped-list">
+                ${exp.catalog
+                  .map((m) => {
+                    const canStart = exp.active.length < exp.maxSlots && idleCrew.length > 0;
+                    return `
+                      <div class="grouped-row">
+                        <div>
+                          <div class="row-title">
+                            <span class="floor-code">${esc(m.durationLabel)}</span>
+                            <span>${esc(m.name)}</span>
+                          </div>
+                          <div class="row-meta">${esc(m.summary)}</div>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+                          <select class="slot-select" data-exp-crew="${m.id}" ${canStart ? "" : "disabled"}>
+                            ${
+                              idleCrew.length > 0
+                                ? idleCrew.map((c) => `<option value="${c.id}">${esc(c.name)} (${c.stars}星)</option>`).join("")
+                                : `<option value="">暂无空闲小马</option>`
+                            }
+                          </select>
+                          <button type="button" class="action-btn is-gold" data-exp-start="${m.id}" ${canStart ? "" : "disabled"}>派遣</button>
+                        </div>
+                      </div>`;
+                  })
+                  .join("")}
+              </div>`
+      }
+    `;
+
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-ctab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.crewTab = btn.dataset.ctab as CrewTab;
+        this.renderPanel();
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-crew-recruit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.recruitCrew(btn.dataset.crewRecruit!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLSelectElement>("[data-crew-assign]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        void this.gateway.assignCrew(sel.dataset.crewAssign!, sel.value as UndergroundFloorId | "").then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playClick();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderInspector();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-crew-star]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.starUpCrew(btn.dataset.crewStar!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-vip-summon]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const vipId = btn.dataset.vipSummon!;
+        this.closePanel();
+        const spawned = this.canvas.summonAiVip(vipId, true);
+        if (spawned) {
+          this.sound.playCoin();
+          this.showToast(`${spawned.name} 已乘黄铜电梯入场，点击人物即可接待领奖`);
+        }
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-exp-start]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mid = btn.dataset.expStart!;
+        const sel = bodyEl.querySelector<HTMLSelectElement>(`[data-exp-crew="${mid}"]`);
+        const cid = sel?.value || "";
+        if (!cid) return;
+        void this.gateway.startExpedition(mid, cid).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playClick();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-exp-claim]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.claimExpedition(btn.dataset.expClaim!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.canvas.celebrateFloor("b4", res.greatSuccess ? "远征大成功 x1.5" : "远征满载归来", "#ffd866");
+          }
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+  }
+
+  private renderGachaPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
+    titleEl.innerHTML = `${uiIcon("gacha", 16)}<span>B3 幸运扭蛋机</span>`;
+    const g = data.bunker.gacha;
+    const canOne = g.tickets >= 1 || data.points >= g.singleCost;
+    const canTen = g.tickets >= 10 || data.points >= g.tenCost;
+
+    bodyEl.innerHTML = `
+      <div class="kv-line" style="border-top:0;padding-top:0">
+        <span>扭蛋币 ${g.tickets} 枚  可用积分 ${data.points}</span>
+        <strong>距 SR 保底 ${Math.max(1, 10 - g.pitySr)} 抽  距 SSR 保底 ${Math.max(1, 30 - g.pitySsr)} 抽</strong>
+      </div>
+      <div class="gacha-stage">
+        <div class="gacha-orb ${this.gachaSpinning ? "is-shaking" : ""}">
+          ${uiIcon("gacha", 40)}
+        </div>
+        <div style="font-size:var(--fs-sm);color:var(--ui-text-secondary);text-align:center">
+          奖池掉落：10 位 3A 小马整卡与升星碎片、12 种 R/SR/SSR 楼层增益芯片、AI 天团 VIP 邀请函
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+          <button type="button" class="action-btn is-gold" data-gacha-roll="1" ${canOne && !this.gachaSpinning ? "" : "disabled"}>
+            ${uiIcon("spark", 14)}<span>${g.tickets >= 1 ? "单抽（消耗 1 扭蛋币）" : `单抽（${g.singleCost} 积分）`}</span>
+          </button>
+          <button type="button" class="action-btn is-cyan" data-gacha-roll="10" ${canTen && !this.gachaSpinning ? "" : "disabled"}>
+            ${uiIcon("gift", 14)}<span>${g.tickets >= 10 ? "十连（消耗 10 扭蛋币）" : `十连必出 SR+（${g.tenCost} 积分）`}</span>
+          </button>
+        </div>
+        ${
+          this.lastGachaRewards.length > 0
+            ? `<div class="gacha-grid">
+                ${this.lastGachaRewards
+                  .map(
+                    (r) => `
+                    <div class="gacha-card is-${r.rarity}">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
+                        <span class="rarity-tag rarity-${r.rarity}">${r.rarity}</span>
+                        ${r.isNew ? `<span style="font-size:10px;color:var(--ui-state-ok);font-weight:600">NEW</span>` : ""}
+                      </div>
+                      <div style="font-size:var(--fs-md);font-weight:600;color:var(--ui-text-primary)">${esc(r.name)}</div>
+                      <div style="font-size:11px;color:var(--ui-text-secondary)">${esc(r.detail)}</div>
+                    </div>`,
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+      </div>
+    `;
+
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-gacha-roll]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (this.gachaSpinning) return;
+        const count = Number(btn.dataset.gachaRoll) === 10 ? 10 : 1;
+        this.gachaSpinning = true;
+        this.sound.playUpgrade();
+        this.renderPanel();
+        void this.gateway.rollGacha(count).then((res) => {
+          window.setTimeout(() => {
+            this.gachaSpinning = false;
+            this.appData = res.data;
+            this.lastGachaRewards = res.rewards;
+            this.sound.playCoin();
+            this.syncCanvas();
+            this.updateHud();
+            this.renderPanel();
+            this.showToast(res.message);
+          }, 420);
+        });
+      });
+    });
+  }
+
+  private renderRankingPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
+    titleEl.innerHTML = `${uiIcon("trophy", 16)}<span>全站榜单与共建空投</span>`;
+    const snap = this.ranking;
+    const doneKudos = Boolean(data.kudosGivenToday);
+    const stationTotal = snap?.totalTokens ?? 0;
+    const milestones = buildStationMilestones(stationTotal, data.bunker.claimedMilestones);
+
+    bodyEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="tab-strip">
+          <button type="button" class="action-btn ${this.rankTab === "tokens" ? "is-gold" : "is-ghost"}" data-rtab="tokens">算力 TOP 10</button>
+          <button type="button" class="action-btn ${this.rankTab === "bunker" ? "is-gold" : "is-ghost"}" data-rtab="bunker">地堡繁荣榜</button>
+          <button type="button" class="action-btn ${this.rankTab === "milestones" ? "is-gold" : "is-ghost"}" data-rtab="milestones">${uiIcon("gift", 14)}<span>全站空投</span></button>
+        </div>
+        ${
+          this.rankTab === "tokens"
+            ? `<div style="display:flex;gap:4px">
+                ${(["today", "week", "month"] as RankingPeriod[])
+                  .map(
+                    (p) => `<button type="button" class="action-btn ${this.period === p ? "is-cyan" : "is-ghost"}" style="height:30px;padding:0 9px;font-size:var(--fs-sm)" data-rperiod="${p}">
+                      ${p === "today" ? "日" : p === "week" ? "周" : "月"}
+                    </button>`,
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+      </div>
+
+      ${
+        this.rankTab === "milestones"
+          ? `<div class="kv-line" style="border-top:0;padding-top:0">
+              <span>全站本周累计消耗 Token</span>
+              <strong style="color:var(--ui-accent-cyan)">${fmtTokens(stationTotal)}</strong>
+            </div>
+            <div class="grouped-list">
+              ${milestones
+                .map((m) => {
+                  const pct = Math.min(100, Math.round((stationTotal / m.targetTokens) * 100));
+                  const btn = m.claimed
+                    ? `<span style="font-size:11px;color:var(--ui-state-ok);font-weight:600">本周已领</span>`
+                    : m.reached
+                      ? `<button type="button" class="action-btn is-gold" data-claim-ms="${m.id}">领取空投</button>`
+                      : `<span style="font-size:11px;color:var(--ui-text-secondary)">${pct}%</span>`;
+                  return `
+                    <div class="grouped-row ${m.reached && !m.claimed ? "is-highlight" : ""}">
+                      <div>
+                        <div class="row-title"><span>${esc(m.label)}</span><span class="floor-code">${esc(m.rewardSummary)}</span></div>
+                        <div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:${pct}%"></div></div>
+                      </div>
+                      <div>${btn}</div>
+                    </div>`;
+                })
+                .join("")}
+            </div>`
+          : `<div class="grouped-list">
+              ${
+                this.rankTab === "tokens"
+                  ? (snap?.players ?? [])
+                      .map(
+                        (p) => `
+                        <div class="rank-row ${p.self ? "is-self" : ""}">
+                          <span class="rank-num ${p.rank <= 3 ? `top-${p.rank}` : ""}">${p.rank}</span>
+                          <div>
+                            <div class="row-title">${esc(p.name)}${p.self ? " (我)" : ""}</div>
+                            <div class="row-meta">${esc(p.title)}  ${p.requests} 次</div>
+                          </div>
+                          <div style="display:flex;align-items:center;gap:8px">
+                            <span style="color:var(--ui-accent-cyan);font-weight:600">${fmtTokens(p.tokens)}</span>
+                            ${
+                              !p.self && p.userId !== undefined
+                                ? `<button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:var(--fs-sm)" data-kudos-uid="${p.userId}" ${doneKudos ? "disabled" : ""}>
+                                    ${uiIcon("coffee", 12)}<span>${doneKudos ? "已请" : "+5"}</span>
+                                  </button>`
+                                : ""
+                            }
+                          </div>
+                        </div>`,
+                      )
+                      .join("")
+                  : data.bunker.leaderboard
+                      .map(
+                        (r) => `
+                        <div class="rank-row ${r.self ? "is-self" : ""}">
+                          <span class="rank-num ${r.rank <= 3 ? `top-${r.rank}` : ""}">${r.rank}</span>
+                          <div>
+                            <div class="row-title">${esc(r.name)}${r.self ? " (我)" : ""}</div>
+                            <div class="row-meta">深度 ${esc(r.deepestCode)}  总等级 Lv.${r.totalLevel}</div>
+                          </div>
+                          <span style="color:var(--ui-accent-gold);font-weight:600">${r.prosperity}</span>
+                        </div>`,
+                      )
+                      .join("")
+              }
+            </div>`
+      }
+    `;
+
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-rtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.rankTab = btn.dataset.rtab as RankTab;
+        this.renderPanel();
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-rperiod]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.period = btn.dataset.rperiod as RankingPeriod;
+        void this.refreshRankingOnly();
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-kudos-uid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.sendKudos(btn.dataset.kudosUid!).then((res) => {
+          this.appData = res.data;
+          this.sound.playCoin();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(`请同站好友喝了冰红茶，获得 ${res.awarded} 积分`);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-claim-ms]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.claimMilestone(btn.dataset.claimMs!, stationTotal).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+  }
+
+  private renderQuestsPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
+    titleEl.innerHTML = `${uiIcon("tasks", 16)}<span>每日连签、月度通行证与终身成就</span>`;
+    const checked = data.quests.find((q) => q.key === "checkin")?.done ?? false;
+    const st = data.bunker.streak;
+    const sp = data.bunker.season;
+    const ach = data.bunker.achievements;
+    const medalPct = Math.min(100, Math.round(((st.totalCheckins % 30) / 30) * 100));
+    const spPct = Math.min(100, Math.round((sp.currentLevelXp / Math.max(1, sp.xpPerLevel)) * 100));
+    const sortedAch = [...ach.list].sort((a, b) => Number(b.claimable) - Number(a.claimable) || Number(a.claimed) - Number(b.claimed));
+
+    bodyEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="tab-strip">
+          <button type="button" class="action-btn ${this.questTab === "daily" ? "is-gold" : "is-ghost"}" data-qtab="daily">${uiIcon("tasks", 14)}<span>每日与连签</span></button>
+          <button type="button" class="action-btn ${this.questTab === "season" ? "is-gold" : "is-ghost"}" data-qtab="season">${uiIcon("gift", 14)}<span>月度通行证 Lv.${sp.level}${sp.claimableCount ? ` (${sp.claimableCount})` : ""}</span></button>
+          <button type="button" class="action-btn ${this.questTab === "achievements" ? "is-gold" : "is-ghost"}" data-qtab="achievements">${uiIcon("trophy", 14)}<span>终身成就 (${ach.claimedCount}/${ach.totalCount})${ach.claimableCount ? ` +${ach.claimableCount}` : ""}</span></button>
+        </div>
+      </div>
+
+      ${
+        this.questTab === "daily"
+          ? `<div class="mascot-bar" data-mascot-slot="cow-boss">
+              <div class="mascot-avatar">${COW_BOSS_MASCOT_SVG}</div>
+              <div style="flex:1;min-width:0">
+                <div class="row-title">牛老板全勤站  连签 ${st.current} 天（累计 ${st.totalCheckins} 天）</div>
+                <div class="row-meta">每满 7 天额外送 2 扭蛋币与 1 邀请函；每累计 30 天颁授永久全勤勋章（已获 ${st.monthlyMedals} 枚，永久产速 +${st.monthlyMedals * 5}%）</div>
+                <div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:${medalPct}%"></div></div>
+              </div>
+              <button type="button" class="action-btn ${checked ? "is-ghost" : "is-gold"}" data-q-checkin ${checked ? "disabled" : ""}>
+                ${checked ? `${uiIcon("check", 14)}<span>已签到</span>` : `<span>签到领奖</span>`}
+              </button>
+            </div>
+            <div class="grouped-list">
+              ${data.quests
+                .map(
+                  (q) => `
+                  <div class="grouped-row ${q.done ? "is-highlight" : ""}">
+                    <div>
+                      <div class="row-title">
+                        ${q.done ? uiIcon("check", 14) : uiIcon("spark", 14)}
+                        <span>${esc(q.label)}</span>
+                      </div>
+                      <div class="row-meta">${esc(q.description)}</div>
+                    </div>
+                    <span style="color:${q.done ? "var(--ui-state-ok)" : "var(--ui-accent-gold)"};font-weight:600">+${q.rewardPoints}</span>
+                  </div>`,
+                )
+                .join("")}
+            </div>`
+          : this.questTab === "season"
+            ? `<div class="grouped-list">
+                <div class="grouped-row is-highlight">
+                  <div style="flex:1;min-width:0">
+                    <div class="row-title">
+                      <span class="floor-code">${esc(sp.monthKey)} 算力赛季</span>
+                      <span style="color:var(--ui-accent-cyan);font-weight:600">当前 Lv.${sp.level}/${sp.maxLevel}</span>
+                      ${sp.completedSeasons > 0 ? `<span class="floor-code">满级奖杯 ${sp.completedSeasons}</span>` : ""}
+                    </div>
+                    <div class="row-meta">签到、收离线产出、升楼层、点事件、扭蛋与远征均实时上涨赛季经验，每月刷新全新 30 级免费大奖</div>
+                    <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${spPct}%"></div></div>
+                    <div class="row-meta" style="margin-top:4px">当前经验 ${sp.currentLevelXp}/${sp.xpPerLevel} EXP</div>
+                  </div>
+                </div>
+                ${sp.rewards
+                  .map((r) => {
+                    const btn = r.claimed
+                      ? `<span style="font-size:11px;color:var(--ui-state-ok);font-weight:600">已领取</span>`
+                      : r.claimable
+                        ? `<button type="button" class="action-btn is-gold" data-season-claim="${r.level}">领取</button>`
+                        : `<span style="font-size:11px;color:var(--ui-text-secondary)">Lv.${r.level} 解锁</span>`;
+                    return `
+                      <div class="grouped-row ${r.claimable ? "is-highlight" : ""}">
+                        <div>
+                          <div class="row-title">
+                            <span class="floor-code">Lv.${r.level}</span>
+                            <span>${esc(r.summary)}</span>
+                          </div>
+                        </div>
+                        <div>${btn}</div>
+                      </div>`;
+                  })
+                  .join("")}
+              </div>`
+            : `<div class="kv-line" style="border-top:0;padding-top:0">
+                <span>每领取 1 项终身成就永久叠加 +2% 全局产速（全满 +48% 永久光环）</span>
+                <strong>已解锁 ${ach.claimedCount}/${ach.totalCount}</strong>
+              </div>
+              <div class="grouped-list">
+                ${sortedAch
+                  .map((a) => {
+                    const pct = Math.min(100, Math.round((a.progress / Math.max(1, a.target)) * 100));
+                    const btn = a.claimed
+                      ? `<span style="font-size:11px;color:var(--ui-state-ok);font-weight:600">已达成 +2%</span>`
+                      : a.claimable
+                        ? `<button type="button" class="action-btn is-gold" data-ach-claim="${a.id}">领取成就</button>`
+                        : `<span style="font-size:11px;color:var(--ui-text-secondary)">${a.progress}/${a.target}</span>`;
+                    return `
+                      <div class="grouped-row ${a.claimable ? "is-highlight" : ""}">
+                        <div style="flex:1;min-width:0">
+                          <div class="row-title">
+                            <span class="floor-code">${esc(a.category)}</span>
+                            <span>${esc(a.name)}</span>
+                            <span style="font-size:11px;color:var(--ui-accent-gold)">+${a.points} 积分${a.tickets ? ` +${a.tickets} 扭蛋币` : ""}${a.starCores ? ` +${a.starCores} 星核` : ""}</span>
+                          </div>
+                          <div class="row-meta">${esc(a.desc)}</div>
+                          <div class="progress-bar" style="margin-top:6px"><div class="progress-fill" style="width:${pct}%"></div></div>
+                        </div>
+                        <div>${btn}</div>
+                      </div>`;
+                  })
+                  .join("")}
+              </div>`
+      }
+    `;
+
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-qtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.questTab = btn.dataset.qtab as QuestTab;
+        this.renderPanel();
+      });
+    });
+    bodyEl.querySelector("[data-q-checkin]")?.addEventListener("click", () => {
+      void this.gateway.checkin().then((res) => {
+        this.appData = res.data;
+        this.sound.playCoin();
+        this.syncCanvas();
+        this.updateHud();
+        this.renderPanel();
+        this.showToast(
+          res.alreadyDone
+            ? "今日已签到"
+            : `签到成功，获得 ${res.awarded} 积分、1 枚扭蛋币与 60 赛季经验${res.streakBonusMsg ? `（${res.streakBonusMsg}）` : ""}`,
+        );
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-season-claim]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.claimSeasonReward(Number(btn.dataset.seasonClaim)).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-ach-claim]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.claimAchievement(btn.dataset.achClaim!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+  }
+
+  private renderCodexPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
+    titleEl.innerHTML = `${uiIcon("codex", 16)}<span>超频工牌与收集图鉴</span>`;
+    const oc = this.getOverclock();
+    const b = data.bunker;
+
+    bodyEl.innerHTML = `
+      <div class="tab-strip">
+        <button type="button" class="action-btn ${this.codexTab === "overclock" ? "is-gold" : "is-ghost"}" data-xtab="overclock">${uiIcon("bolt", 14)}<span>Token 超频</span></button>
+        <button type="button" class="action-btn ${this.codexTab === "chips" ? "is-gold" : "is-ghost"}" data-xtab="chips">${uiIcon("chip", 14)}<span>芯片强化 (${b.codex.chipsCollected}/${b.codex.chipsTotal})</span></button>
+        <button type="button" class="action-btn ${this.codexTab === "collection" ? "is-gold" : "is-ghost"}" data-xtab="collection">${uiIcon("star", 14)}<span>图鉴加成 (+${b.codex.permanentBonusPct}%)</span></button>
+      </div>
+      ${
+        this.codexTab === "overclock"
+          ? `<div class="grouped-list">
+              <div class="grouped-row is-highlight">
+                <div>
+                  <div class="row-title">
+                    <span class="floor-code">${esc(oc.badgeTitle)}</span>
+                    <span style="color:var(--ui-accent-cyan);font-weight:600">当前总超频 ${oc.totalMultiplier}x</span>
+                  </div>
+                  <div class="row-meta">个人近 7 日 Token：${fmtTokens(oc.personalTokens)}${oc.chipBonus > 0 ? `  芯片额外 +${oc.chipBonus}x` : ""}  纯正向产速增幅，不卡楼层开挖</div>
+                  <div class="progress-bar" style="margin-top:8px"><div class="progress-fill" style="width:${oc.progressPct}%"></div></div>
+                  <div class="row-meta" style="margin-top:5px">${oc.nextTierTokens ? `距离下一工牌「${esc(oc.nextBadgeTitle || "")}」还需 ${fmtTokens(Math.max(0, oc.nextTierTokens - oc.personalTokens))} Token` : "已达最高传奇超频工牌"}</div>
+                </div>
+              </div>
+              <div class="grouped-row">
+                <div>
+                  <div class="row-title">离线放置蓄能上限</div>
+                  <div class="row-meta">当前最长可累计 ${b.offlineCapHours} 小时离线产出（升级「离线蓄能电池」科技与蓄能芯片最高可扩至 24 小时）</div>
+                </div>
+                <strong style="color:var(--ui-accent-gold)">${b.offlineCapHours}h</strong>
+              </div>
+            </div>`
+          : this.codexTab === "chips"
+            ? `<div class="grouped-list">
+                ${b.chips
+                  .map((ch) => {
+                    const btn = !ch.owned
+                      ? `<span style="font-size:11px;color:var(--ui-text-secondary)">扭蛋获取</span>`
+                      : ch.upgradeCost !== null
+                        ? `<button type="button" class="action-btn is-gold" data-chip-up="${ch.id}" ${data.points >= ch.upgradeCost ? "" : "disabled"}>强化 Lv.${ch.level + 1} (${ch.upgradeCost})</button>`
+                        : `<span style="font-size:11px;color:var(--ui-accent-cyan)">满级 Lv.${ch.maxLevel}</span>`;
+                    return `
+                      <div class="grouped-row ${ch.equippedOn.length > 0 ? "is-highlight" : ""}">
+                        <div>
+                          <div class="row-title">
+                            <span class="rarity-tag rarity-${ch.rarity}">${ch.rarity}</span>
+                            <span>${esc(ch.name)}</span>
+                            <span style="font-size:11px;color:var(--ui-accent-gold)">${ch.owned ? `Lv.${ch.level}/${ch.maxLevel} (拥有 ${ch.count})` : "未拥有"}</span>
+                          </div>
+                          <div class="row-meta">${esc(ch.effectLabel)}${ch.equippedOn.length > 0 ? `  已装于 ${ch.equippedOn.map((e) => e.floorId.toUpperCase()).join(" ")}` : ""}</div>
+                        </div>
+                        <div>${btn}</div>
+                      </div>`;
+                  })
+                  .join("")}
+              </div>`
+            : `<div class="grouped-list">
+                <div class="grouped-row is-highlight">
+                  <div>
+                    <div class="row-title">3A 小马船员图鉴</div>
+                    <div class="row-meta">每收集 1 位永久 +3%，集齐全部 10 位额外 +20%</div>
+                  </div>
+                  <strong style="color:var(--ui-accent-gold)">${b.codex.crewCollected}/${b.codex.crewTotal}</strong>
+                </div>
+                <div class="grouped-row">
+                  <div>
+                    <div class="row-title">楼层增益芯片图鉴</div>
+                    <div class="row-meta">每解锁 1 枚永久 +3%，集齐全部 12 枚额外 +20%</div>
+                  </div>
+                  <strong style="color:var(--ui-accent-gold)">${b.codex.chipsCollected}/${b.codex.chipsTotal}</strong>
+                </div>
+                <div class="grouped-row">
+                  <div>
+                    <div class="row-title">AI 天团访客图鉴</div>
+                    <div class="row-meta">每邂逅 1 位永久 +3%，集齐全部 8 位成员额外 +25%</div>
+                  </div>
+                  <strong style="color:var(--ui-accent-cyan)">${b.codex.vipsMet}/${b.codex.vipsTotal}</strong>
+                </div>
+              </div>`
+      }
+    `;
+
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-xtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.codexTab = btn.dataset.xtab as CodexTab;
+        this.renderPanel();
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-chip-up]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.gateway.upgradeChip(btn.dataset.chipUp!).then((res) => {
+          this.appData = res.data;
+          if (res.ok) this.sound.playUpgrade();
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        });
+      });
+    });
+  }
+
+  private showToast(msg: string): void {
+    const el = this.root.querySelector<HTMLElement>("[data-toast]")!;
+    el.textContent = msg;
+    el.hidden = false;
+    if (this.toastTimer) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      el.hidden = true;
+    }, 3000);
+  }
+}
+
+const mount = document.querySelector<HTMLElement>("#bunker-app");
+if (mount) {
+  new BunkerGameApp(mount);
+}

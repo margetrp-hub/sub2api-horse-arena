@@ -12,6 +12,8 @@ import {
 import { createLotteryService } from "./lottery.mjs";
 import { createPointsLotteryService } from "./points-ledger.mjs";
 import { createSitePointsService } from "./site-points.mjs";
+import { createEngagementStore } from "./engagement-store.mjs";
+import path from "node:path";
 
 const DEFAULT_PORT = 8788;
 const DEFAULT_TIMEOUT_MS = 10000;
@@ -42,6 +44,7 @@ export function getConfig(env = process.env) {
     pointsReadToken: String(env.ERDAI_POINTS_READ_TOKEN || "").trim(),
     pointsSiteToken: String(env.ERDAI_POINTS_SITE_TOKEN || "").trim(),
     pointsIdentityInstance: String(env.ERDAI_POINTS_IDENTITY_INSTANCE || "").trim(),
+    dataDir: String(env.GAME_DATA_DIR || "").trim(),
     baseUrl: trimTrailingSlash(env.NEWAPI_BASE_URL || ""),
     accessToken: String(env.NEWAPI_ACCESS_TOKEN || "").trim(),
     userId: String(env.NEWAPI_USER_ID || "").trim(),
@@ -101,7 +104,7 @@ function applyCors(req, res, config) {
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Accept,Authorization,Content-Type,Idempotency-Key,X-Lottery-Preview,New-Api-User",
+      "Accept,Authorization,Content-Type,Idempotency-Key,X-Lottery-Preview,X-Game-Guest,New-Api-User",
     );
   }
 }
@@ -363,10 +366,26 @@ export function createApp(
   resolveUser = resolveCurrentUser,
   lottery,
   points = createSitePointsService(config),
+  engagement = createEngagementStore({
+    filePath: config.dataDir ? path.join(config.dataDir, "engagement.json") : "",
+  }),
 ) {
   const getRanking = createRankingService(config, fetchData);
   const previewLottery = lottery?.previewOnly ? lottery : createLotteryService();
   const liveLottery = lottery && !lottery.previewOnly ? lottery : createPointsLotteryService(config);
+
+  async function resolveOptionalUser(req) {
+    try {
+      return await resolveUser(
+        config,
+        req.headers.authorization,
+        req.headers.cookie,
+        req.headers["new-api-user"],
+      );
+    } catch {
+      return null;
+    }
+  }
 
   async function resolveLotteryUser(req, url) {
     const isPreview = url.searchParams.get("preview") === "1"
@@ -394,6 +413,11 @@ export function createApp(
     }
 
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    // Unified Gateway Contract: map /api/v1/game/* onto the same handlers as legacy /api/*
+    const normalizedPath = url.pathname.startsWith("/api/v1/game/")
+      ? `/api/${url.pathname.slice("/api/v1/game/".length)}`
+      : url.pathname;
+
     if (req.method === "GET" && url.pathname === "/healthz") {
       const configured = isConfigured(config);
       jsonResponse(res, configured ? 200 : 503, {
@@ -405,9 +429,166 @@ export function createApp(
       return;
     }
 
-    if (url.pathname.startsWith("/api/points/")) {
+    if (req.method === "GET" && normalizedPath === "/api/capabilities") {
+      const configured = isConfigured(config);
+      const hasPoints = Boolean(config.pointsBaseUrl && config.pointsSiteToken);
+      jsonResponse(res, 200, {
+        success: true,
+        data: {
+          contractVersion: "v1",
+          provider: "adapter",
+          source: config.source,
+          configured,
+          mode: configured ? "live" : "demo",
+          features: {
+            ranking: configured,
+            currentUser: configured,
+            points: hasPoints,
+            engagement: true,
+            decor: true,
+            bunker: true,
+            lottery: hasPoints || config.lotteryPreviewEnabled === true,
+          },
+        },
+      });
+      return;
+    }
+
+    if (
+      normalizedPath === "/api/engagement" ||
+      normalizedPath.startsWith("/api/engagement/") ||
+      normalizedPath === "/api/bunker" ||
+      normalizedPath.startsWith("/api/bunker/")
+    ) {
       try {
-        const action = url.pathname.slice("/api/points/".length);
+        const user = await resolveOptionalUser(req);
+        const guestHeader = String(req.headers["x-game-guest"] || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 36);
+        const actorKey = user?.id ? `u:${user.id}` : guestHeader ? `g:${guestHeader}` : "";
+        const actorName = user?.name || (guestHeader ? `堡主 ${guestHeader.slice(0, 6)}` : "试玩堡主");
+        if (!actorKey) {
+          jsonResponse(res, 401, { success: false, code: "unauthorized", message: "请先登录或启用试玩档案" });
+          return;
+        }
+        if (req.method === "GET" && (normalizedPath === "/api/engagement" || normalizedPath === "/api/bunker")) {
+          jsonResponse(res, 200, { success: true, data: engagement.getView(actorKey, actorName) });
+          return;
+        }
+        if (req.method === "POST") {
+          const body = await readJsonBody(req, 8192);
+          if (normalizedPath === "/api/engagement/checkin") {
+            jsonResponse(res, 200, { success: true, data: engagement.checkin(actorKey, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/engagement/kudos") {
+            jsonResponse(res, 200, { success: true, data: engagement.giveKudos(actorKey, body?.targetUserId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/engagement/practice") {
+            jsonResponse(res, 200, { success: true, data: engagement.submitPractice(actorKey, body?.score, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/engagement/boss-egg") {
+            jsonResponse(res, 200, { success: true, data: engagement.claimBossEgg(actorKey, body?.hits, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/engagement/decor") {
+            jsonResponse(res, 200, {
+              success: true,
+              data: engagement.unlockOrEquipDecor(actorKey, body?.itemId, body?.action, actorName),
+            });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/unlock") {
+            jsonResponse(res, 200, { success: true, data: engagement.unlockFloor(actorKey, body?.floorId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/upgrade") {
+            jsonResponse(res, 200, { success: true, data: engagement.upgradeFloor(actorKey, body?.floorId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/tech/upgrade") {
+            jsonResponse(res, 200, { success: true, data: engagement.upgradeTech(actorKey, body?.techId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/collect") {
+            jsonResponse(res, 200, { success: true, data: engagement.collectIdleYield(actorKey, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/event") {
+            jsonResponse(res, 200, { success: true, data: engagement.handleBunkerEvent(actorKey, body?.kind, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/crew/recruit") {
+            jsonResponse(res, 200, { success: true, data: engagement.recruitCrew(actorKey, body?.crewId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/crew/assign") {
+            jsonResponse(res, 200, { success: true, data: engagement.assignCrew(actorKey, body?.crewId, body?.floorId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/crew/star") {
+            jsonResponse(res, 200, { success: true, data: engagement.starUpCrew(actorKey, body?.crewId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/chip/equip") {
+            jsonResponse(res, 200, { success: true, data: engagement.equipChip(actorKey, body?.floorId, body?.slotIndex, body?.chipId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/chip/upgrade") {
+            jsonResponse(res, 200, { success: true, data: engagement.upgradeChip(actorKey, body?.chipId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/gacha/roll") {
+            jsonResponse(res, 200, { success: true, data: engagement.rollGacha(actorKey, body?.count, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/vip/greet") {
+            jsonResponse(res, 200, { success: true, data: engagement.greetAiVip(actorKey, body?.vipId, Boolean(body?.useInvite), actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/milestone/claim") {
+            jsonResponse(res, 200, { success: true, data: engagement.claimStationMilestone(actorKey, body?.tierId, body?.stationTokens, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/expedition/start") {
+            jsonResponse(res, 200, { success: true, data: engagement.startExpedition(actorKey, body?.missionId, body?.crewId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/expedition/claim") {
+            jsonResponse(res, 200, { success: true, data: engagement.claimExpedition(actorKey, body?.expeditionId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/season/claim") {
+            jsonResponse(res, 200, { success: true, data: engagement.claimSeasonReward(actorKey, body?.level, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/achievement/claim") {
+            jsonResponse(res, 200, { success: true, data: engagement.claimAchievement(actorKey, body?.achievementId, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/ascend") {
+            jsonResponse(res, 200, { success: true, data: engagement.ascendBunker(actorKey, actorName) });
+            return;
+          }
+          if (normalizedPath === "/api/bunker/relic/upgrade") {
+            jsonResponse(res, 200, { success: true, data: engagement.upgradeRelic(actorKey, body?.relicId, actorName) });
+            return;
+          }
+        }
+        jsonResponse(res, 404, { success: false, code: "not_found" });
+      } catch (error) {
+        jsonResponse(res, Number(error?.status) || 400, {
+          success: false,
+          code: error?.code || "engagement_error",
+          message: error instanceof Error ? error.message : "互动请求失败",
+        });
+      }
+      return;
+    }
+
+    if (normalizedPath.startsWith("/api/points/")) {
+      try {
+        const action = normalizedPath.slice("/api/points/".length);
         if (!(action === "account" && ["GET", "POST"].includes(req.method)) && !(action === "checkin" && req.method === "POST")) {
           jsonResponse(res, 404, { success: false, code: "not_found" });
           return;
@@ -444,7 +625,7 @@ export function createApp(
       return;
     }
 
-    if ((req.method === "GET" || req.method === "POST") && url.pathname.startsWith("/api/lottery/")) {
+    if ((req.method === "GET" || req.method === "POST") && normalizedPath.startsWith("/api/lottery/")) {
       const user = await resolveLotteryUser(req, url);
       if (!user) {
         jsonResponse(res, 401, { success: false, code: "unauthorized", message: "lottery session required" });
@@ -452,11 +633,11 @@ export function createApp(
       }
       try {
         const service = user.lotteryPreview ? previewLottery : liveLottery;
-        if (req.method === "GET" && url.pathname === "/api/lottery/state") {
+        if (req.method === "GET" && normalizedPath === "/api/lottery/state") {
           jsonResponse(res, 200, { success: true, data: await service.getState(user.id) });
           return;
         }
-        if (req.method === "POST" && url.pathname === "/api/lottery/draw") {
+        if (req.method === "POST" && normalizedPath === "/api/lottery/draw") {
           const body = await readJsonBody(req);
           const data = await service.draw({
             userId: user.id,
@@ -466,7 +647,7 @@ export function createApp(
           jsonResponse(res, 200, { success: true, data });
           return;
         }
-        if (req.method === "POST" && url.pathname === "/api/lottery/exchange") {
+        if (req.method === "POST" && normalizedPath === "/api/lottery/exchange") {
           const body = await readJsonBody(req);
           const data = await service.exchangePoints({
             userId: user.id,
@@ -488,7 +669,7 @@ export function createApp(
       return;
     }
 
-    if (req.method === "GET" && url.pathname === "/api/ranking") {
+    if (req.method === "GET" && normalizedPath === "/api/ranking") {
       const period = normalizePeriod(url.searchParams.get("period") || "week");
       const requestedLimit = Number(url.searchParams.get("limit") || 10);
       const limit = Number.isFinite(requestedLimit)

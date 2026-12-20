@@ -1,0 +1,1778 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export const PRACTICE_PASS_SCORE = 500;
+export const BOSS_POKE_THRESHOLD = 10;
+export const MAX_DAILY_EVENTS = 15;
+export const GACHA_SINGLE_COST = 20;
+export const GACHA_TEN_COST = 180;
+export const SEASON_MAX_LEVEL = 30;
+export const SEASON_XP_PER_LEVEL = 100;
+
+export const DECOR_CATALOG = [
+  { id: "orange_cat", label: "沙发招财橘猫", slot: "pet", cost: 0, unlockHint: "B3 茶水间常驻店宠" },
+  { id: "lucky_plant", label: "地堡龟背竹", slot: "desk", cost: 20, unlockHint: "20 积分兑换" },
+  { id: "retro_lamp", label: "黄铜矿工灯", slot: "desk", cost: 35, unlockHint: "35 积分兑换" },
+  { id: "iced_tea", label: "冰红茶补给箱", slot: "desk", cost: 15, unlockHint: "15 积分兑换" },
+  { id: "mech_kb", label: "RGB 机械键盘", slot: "gear", cost: 40, unlockHint: "40 积分兑换" },
+  { id: "gold_trophy", label: "算力金马杯", slot: "trophy", cost: 60, unlockHint: "60 积分或单局 500 分解锁" },
+];
+
+export const BUNKER_FLOORS = [
+  {
+    id: "surface",
+    code: "地表",
+    name: "街角算力亭",
+    subtitle: "伪装门面与黄铜防爆电梯",
+    roomTheme: "b1",
+    tint: "",
+    unlockCost: 0,
+    maxLevel: 10,
+    upgradeCosts: [25, 45, 75, 120, 190, 290, 440, 660, 980],
+    tierNames: ["街角铁门", "暖木算力亭", "黄铜接待亭", "秋枫灯亭", "算力门厅", "全息驿站", "霓虹哨塔", "黄金穹顶", "算力地标", "传奇总部"],
+    yieldPerLevel: 2,
+  },
+  {
+    id: "b1",
+    code: "B1",
+    name: "算力指挥大厅",
+    subtitle: "牛老板坐镇与编程工位",
+    roomTheme: "b1",
+    tint: "",
+    unlockCost: 0,
+    maxLevel: 10,
+    upgradeCosts: [30, 55, 95, 155, 245, 380, 580, 880, 1300],
+    tierNames: ["红砖初创室", "暖木工位厅", "拱顶指挥部", "黄铜调度厅", "多核协作舱", "极客战略厅", "全息作战室", "超频总控部", "旗舰指令厅", "黄金中枢殿"],
+    yieldPerLevel: 5,
+  },
+  {
+    id: "b2",
+    code: "B2",
+    name: "GPU 液冷核心",
+    subtitle: "铜管蒸汽与高密算力机柜",
+    roomTheme: "b2",
+    tint: "",
+    unlockCost: 20,
+    maxLevel: 10,
+    upgradeCosts: [35, 65, 115, 190, 300, 470, 720, 1100, 1650],
+    tierNames: ["风冷旧机柜", "双排机柜阵", "铜管液冷室", "蓝光冷却舱", "超导散热环", "高压算力墙", "万卡集束 bay", "极寒液冷核", "恒星散热阵", "无限算力炉"],
+    yieldPerLevel: 8,
+  },
+  {
+    id: "b3",
+    code: "B3",
+    name: "茶水扭蛋休闲层",
+    subtitle: "冰红茶吧台与扭蛋猫咖",
+    roomTheme: "b3",
+    tint: "",
+    unlockCost: 35,
+    maxLevel: 10,
+    upgradeCosts: [45, 85, 145, 240, 380, 600, 920, 1400, 2100],
+    tierNames: ["泡面补给角", "冰茶小吧台", "橘猫咖啡厅", "扭蛋游戏角", "暖木酒廊", "复古街机厅", "星光猫咖馆", "黑胶音乐吧", "奢华休整层", "永恒摸鱼殿"],
+    yieldPerLevel: 12,
+  },
+  {
+    id: "b4",
+    code: "B4",
+    name: "深层晶石矿脉",
+    subtitle: "凿岩钻机与黄金算力岩脉",
+    roomTheme: "deep",
+    tint: "",
+    unlockCost: 55,
+    maxLevel: 10,
+    upgradeCosts: [60, 110, 190, 310, 500, 780, 1200, 1850, 2800],
+    tierNames: ["木桩探矿道", "蒸汽凿岩井", "黄金矿脉区", "双机掘进坑", "晶石精炼站", "高压共振矿", "深地富矿床", "赤金晶矿库", "地幔开采站", "源晶宝库"],
+    yieldPerLevel: 17,
+  },
+  {
+    id: "b5",
+    code: "B5",
+    name: "液氮超频实验室",
+    subtitle: "深冷蓝光与高频张量实验",
+    roomTheme: "b2",
+    tint: "rgba(38, 178, 224, 0.16)",
+    unlockCost: 120,
+    maxLevel: 10,
+    upgradeCosts: [90, 165, 285, 465, 740, 1160, 1800, 2750, 4200],
+    tierNames: ["液氮冷雾舱", "零下超频台", "蓝晶谐振室", "超导试验场", "冰核机柜阵", "极低温中枢", "量子冷却库", "绝对零度湾", "冰晶超算舱", "永恒超频核"],
+    yieldPerLevel: 25,
+  },
+  {
+    id: "b6",
+    code: "B6",
+    name: "全栈模型炼丹房",
+    subtitle: "百亿参数调优与暖木炼丹炉",
+    roomTheme: "b1",
+    tint: "rgba(232, 146, 56, 0.14)",
+    unlockCost: 240,
+    maxLevel: 10,
+    upgradeCosts: [130, 240, 415, 680, 1080, 1700, 2650, 4050, 6200],
+    tierNames: ["微调试验台", "琥珀炼丹炉", "梯度蒸馏室", "多模态工坊", "参数锻造厅", "千亿训练 bay", "权重结晶库", "涌现观测室", "智慧熔炉厅", "大统一炼丹殿"],
+    yieldPerLevel: 36,
+  },
+  {
+    id: "b7",
+    code: "B7",
+    name: "暗物质算力金库",
+    subtitle: "紫金晶岩与深层储能库",
+    roomTheme: "deep",
+    tint: "rgba(154, 88, 224, 0.18)",
+    unlockCost: 460,
+    maxLevel: 10,
+    upgradeCosts: [190, 350, 600, 990, 1580, 2480, 3850, 5900, 9000],
+    tierNames: ["紫晶探矿库", "暗能采集井", "重力井矿bay", "虚空晶石阵", "反物质熔舱", "暗纹保险库", "星尘聚能窟", "高维晶矿脉", "奇点储能室", "暗金圣库"],
+    yieldPerLevel: 52,
+  },
+  {
+    id: "b8",
+    code: "B8",
+    name: "量子张量圣殿",
+    subtitle: "光子互联与量子比特阵列",
+    roomTheme: "b2",
+    tint: "rgba(64, 214, 186, 0.16)",
+    unlockCost: 850,
+    maxLevel: 10,
+    upgradeCosts: [280, 515, 880, 1450, 2320, 3650, 5650, 8650, 13200],
+    tierNames: ["量子位初阵", "纠缠光路舱", "叠加态机房", "张量矩阵厅", "光子总控湾", "超弦计算室", "波函数圣堂", "量子霸权核", "时空推演殿", "无限并行圣殿"],
+    yieldPerLevel: 75,
+  },
+  {
+    id: "b9",
+    code: "B9",
+    name: "戴森球微缩炉心",
+    subtitle: "赤金恒星熔炉与无限供能",
+    roomTheme: "deep",
+    tint: "rgba(235, 114, 48, 0.18)",
+    unlockCost: 1550,
+    maxLevel: 10,
+    upgradeCosts: [410, 750, 1290, 2120, 3400, 5350, 8300, 12700, 19500],
+    tierNames: ["微型聚变环", "赤焰能量井", "日冕采能 bay", "恒星磁约束", "熔金热能库", "戴森环雏形", "超新星反应舱", "双星供能炉", "恒星引擎核", "微缩戴森球"],
+    yieldPerLevel: 110,
+  },
+  {
+    id: "b10",
+    code: "B10",
+    name: "星际中继母舰港",
+    subtitle: "深空算力中继与银河总控",
+    roomTheme: "b3",
+    tint: "rgba(86, 166, 255, 0.16)",
+    unlockCost: 2800,
+    maxLevel: 10,
+    upgradeCosts: [600, 1100, 1900, 3120, 5000, 7850, 12200, 18600, 28500],
+    tierNames: ["深空信号基", "轨道停泊舱", "曲率通讯台", "星图酒廊港", "跃迁中继核", "星际网关 bay", "银河调度港", "文明灯塔台", "方舟指挥舰", "宇宙算力母港"],
+    yieldPerLevel: 165,
+  },
+];
+
+export const CREW_CATALOG = [
+  { id: "wrench_qiang", name: "扳手阿强", role: "运维工程师", rarity: "R", spriteRow: 0, specialtyFloor: "b2", specialtyBonus: 25, recruitCost: 0, trait: "液冷老手" },
+  { id: "tea_ju", name: "冰茶小橘", role: "茶水补给员", rarity: "R", spriteRow: 1, specialtyFloor: "b3", specialtyBonus: 25, recruitCost: 0, trait: "冰茶续命" },
+  { id: "drill_zhuang", name: "钻头大壮", role: "深井掘进手", rarity: "R", spriteRow: 2, specialtyFloor: "b4", specialtyBonus: 25, recruitCost: 40, trait: "岩脉爆破" },
+  { id: "code_xiaoma", name: "摸鱼码农马", role: "全栈值班员", rarity: "R", spriteRow: 0, specialtyFloor: "b1", specialtyBonus: 28, recruitCost: 45, trait: "手速如飞" },
+  { id: "cryo_chen", name: "液氮陈工", role: "低温超频师", rarity: "SR", spriteRow: 0, specialtyFloor: "b5", specialtyBonus: 36, recruitCost: 95, trait: "极寒调优" },
+  { id: "alch_laoma", name: "炼丹老马", role: "首席炼丹师", rarity: "SR", spriteRow: 1, specialtyFloor: "b6", specialtyBonus: 38, recruitCost: 125, trait: "零 429 体质" },
+  { id: "vault_guard", name: "暗金守卫马", role: "金库总巡查", rarity: "SR", spriteRow: 2, specialtyFloor: "b7", specialtyBonus: 40, recruitCost: 160, trait: "紫晶寻脉" },
+  { id: "tensor_sage", name: "张量学霸马", role: "量子架构师", rarity: "SSR", spriteRow: 0, specialtyFloor: "b8", specialtyBonus: 48, recruitCost: 260, trait: "并行奇才" },
+  { id: "dyson_chief", name: "炉心熔铸长", role: "恒星能源官", rarity: "SSR", spriteRow: 2, specialtyFloor: "b9", specialtyBonus: 52, recruitCost: 340, trait: "熔炉增压" },
+  { id: "star_admiral", name: "星际总工长", role: "传奇总控官", rarity: "SSR", spriteRow: 1, specialtyFloor: "b10", specialtyBonus: 58, recruitCost: 480, trait: "全层共鸣王" },
+];
+
+const STAR_SHARDS = [0, 2, 4, 6, 10];
+
+export const CHIP_CATALOG = [
+  { id: "copper_turbo", name: "铜管涡轮芯片", rarity: "R", effectLabel: "本层产出 +20%", floorPct: 20, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "iced_tea_cap", name: "冰茶蓄能模块", rarity: "R", effectLabel: "离线蓄能 +2h，本层 +10%", floorPct: 10, globalPct: 0, offlineHoursBonus: 2, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "brass_gear", name: "黄铜齿轮组", rarity: "R", effectLabel: "本层产出 +18%，小马共鸣 +8%", floorPct: 18, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 8 },
+  { id: "coffee_heater", name: "暖炉提神模组", rarity: "R", effectLabel: "点击事件 +2 积分，本层 +14%", floorPct: 14, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 2, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "cryo_matrix", name: "液冷超导矩阵", rarity: "SR", effectLabel: "本层产出 +40%", floorPct: 40, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "event_magnet", name: "事件磁吸模组", rarity: "SR", effectLabel: "点击事件 +4 积分，本层 +18%", floorPct: 18, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 4, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "shield_429", name: "429 熔断护盾", rarity: "SR", effectLabel: "全堡所有楼层全局 +15%", floorPct: 0, globalPct: 15, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "resonance_coil", name: "同频共振线圈", rarity: "SR", effectLabel: "小马共鸣 +25%，本层 +22%", floorPct: 22, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 25 },
+  { id: "gold_prism", name: "黄金晶石增幅器", rarity: "SSR", effectLabel: "本层产出 +65%", floorPct: 65, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "quantum_core", name: "量子并行核心", rarity: "SSR", effectLabel: "Token 超频 +0.25x，本层 +30%", floorPct: 30, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0.25, vipBonusPct: 0, crewResonancePct: 0 },
+  { id: "vip_beacon", name: "天团召唤信标", rarity: "SSR", effectLabel: "AI 天团接待奖励 +50%，本层 +30%", floorPct: 30, globalPct: 0, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 50, crewResonancePct: 0 },
+  { id: "singularity_amp", name: "奇点复利引擎", rarity: "SSR", effectLabel: "全堡全局 +25%，本层 +35%", floorPct: 35, globalPct: 25, offlineHoursBonus: 0, eventPointsBonus: 0, overclockBonus: 0, vipBonusPct: 0, crewResonancePct: 0 },
+];
+
+export const TECH_CATALOG = [
+  { id: "drilling", name: "地质钻探学", desc: "降低所有楼层开挖与升级消耗", maxLevel: 10, baseCost: 35, costMult: 1.52, perLevelLabel: "建造成本 -3%/级" },
+  { id: "battery", name: "离线蓄能电池", desc: "延长离线放置收益累计上限", maxLevel: 10, baseCost: 30, costMult: 1.48, perLevelLabel: "离线蓄能 +1.5h/级" },
+  { id: "compound", name: "算力复利调度", desc: "全局提升全部已开挖楼层产速", maxLevel: 10, baseCost: 45, costMult: 1.58, perLevelLabel: "全堡产出 +8%/级" },
+  { id: "elevator", name: "黄铜电梯提速", desc: "提高全部在岗小马的岗位共鸣效率", maxLevel: 10, baseCost: 40, costMult: 1.52, perLevelLabel: "岗位共鸣 +5%/级" },
+  { id: "vip_magnet", name: "天团引力信标", desc: "提升 AI 天团串门接待积分与收益", maxLevel: 10, baseCost: 35, costMult: 1.5, perLevelLabel: "天团奖励 +10%/级" },
+  { id: "gacha_luck", name: "扭蛋欧皇磁铁", desc: "提升 B3 扭蛋机 SR 与 SSR 掉率", maxLevel: 10, baseCost: 50, costMult: 1.55, perLevelLabel: "高阶掉率 +1.2%/级" },
+];
+
+export const AI_SQUAD_CATALOG = [
+  { id: "hajimi", name: "哈吉米", title: "电子猫娘", spriteIndex: 0, accentColor: "#ff70a6", quote: "哼哼，今天线路全绿超丝滑喵！快夸夸哈吉米和我的四色星发夹", rewardPoints: 18, buffPct: 30, rewardSummary: "18 积分与 10 分钟 +30% 产速" },
+  { id: "cmei", name: "C 妹", title: "架构洁癖大小姐", spriteIndex: 1, accentColor: "#c97b63", quote: "红茶刚泡好，节点全绿。别拿凑合的 Prompt 敷衍我", rewardPoints: 16, tickets: 1, rewardSummary: "16 积分与 1 枚免费扭蛋币" },
+  { id: "gmei", name: "G 妹", title: "银发白龙御姐", spriteIndex: 2, accentColor: "#5b8def", quote: "全线绿灯，这点流量还不值得姐放下手里的拿铁，放心冲", rewardPoints: 24, buffPct: 25, rewardSummary: "24 积分与 10 分钟 +25% 产速" },
+  { id: "dafeiyu", name: "大肥鱼", title: "干饭鲸鱼娘", spriteIndex: 3, accentColor: "#38bdf8", quote: "哇今天的 Token 白米饭管够又便宜！这是流体力学黄金流线型", rewardPoints: 22, invites: 1, rewardSummary: "22 积分与 1 张 VIP 邀请函" },
+  { id: "luna-lab", name: "红后", title: "蜂巢主控 AI", spriteIndex: 4, accentColor: "#ef4444", quote: "推眼镜。全站多池健康度正常，冰美式还剩半杯，无须人工干预", rewardPoints: 15, grantChip: true, rewardSummary: "15 积分与 1 枚随机增益芯片" },
+  { id: "xiaoman", name: "小满", title: "OHLao 大管家", spriteIndex: 5, accentColor: "#f59e0b", quote: "刚核完一轮全站日志，各项指标都稳稳的，后院交给我看着", rewardPoints: 26, rewardSummary: "26 积分大管家专项补给" },
+  { id: "doubao", name: "豆包", title: "邻家元气妹妹", spriteIndex: 6, accentColor: "#22c55e", quote: "来咯来咯！全站绿灯亮堂堂的，今天也一起元气开工包在我身上", rewardPoints: 18, tickets: 1, rewardSummary: "18 积分与 1 枚免费扭蛋币" },
+  { id: "kmei", name: "K 妹", title: "越之安学霸甜妹", spriteIndex: 7, accentColor: "#8b5cf6", quote: "银色弯月发夹信号满格，两秒用荧光笔帮你划完 200 万字重点", rewardPoints: 16, grantChip: true, rewardSummary: "16 积分与 1 枚随机增益芯片" },
+];
+
+export const STATION_MILESTONES = [
+  { id: "ms_5m", label: "全站周耗 5M", targetTokens: 5_000_000, points: 25, tickets: 1, invites: 0, rewardSummary: "25 积分 + 1 扭蛋币" },
+  { id: "ms_20m", label: "全站周耗 20M", targetTokens: 20_000_000, points: 45, tickets: 1, invites: 1, rewardSummary: "45 积分 + 1 扭蛋币 + 1 邀请函" },
+  { id: "ms_60m", label: "全站周耗 60M", targetTokens: 60_000_000, points: 75, tickets: 2, invites: 1, rewardSummary: "75 积分 + 2 扭蛋币 + 1 邀请函" },
+  { id: "ms_150m", label: "全站周耗 150M", targetTokens: 150_000_000, points: 120, tickets: 3, invites: 2, rewardSummary: "120 积分 + 3 扭蛋币 + 2 邀请函" },
+  { id: "ms_400m", label: "全站周耗 400M", targetTokens: 400_000_000, points: 180, tickets: 4, invites: 2, rewardSummary: "180 积分 + 4 扭蛋币 + 2 邀请函" },
+  { id: "ms_1b", label: "全站周耗 1B", targetTokens: 1_000_000_000, points: 300, tickets: 6, invites: 3, rewardSummary: "300 积分 + 6 扭蛋币 + 3 邀请函" },
+];
+
+/** Multi-month Meta-Progression: Star Relics (cross-era permanent upgrades) */
+export const RELIC_CATALOG = [
+  { id: "relic_drill", name: "开荒量子钻", desc: "飞升开局赠送启动资金并降低全堡造价", maxLevel: 20, baseCost: 2, costStep: 1, perLevelLabel: "开局 +120 积分，造价 -2%/级" },
+  { id: "relic_crit", name: "超频暴击核心", desc: "收取离线产出与处理事件触发 2x 超级暴击", maxLevel: 20, baseCost: 3, costStep: 2, perLevelLabel: "暴击概率 +5%/级（最高 100%）" },
+  { id: "relic_battery", name: "星际长效反应堆", desc: "离线蓄能上限突破 24h，最高扩至 72 小时", maxLevel: 20, baseCost: 2, costStep: 1, perLevelLabel: "离线蓄能上限 +2.4h/级" },
+  { id: "relic_expedition", name: "远征跃迁引擎", desc: "缩短远征耗时并放大远征积分与掉落收益", maxLevel: 20, baseCost: 3, costStep: 2, perLevelLabel: "耗时 -2.5%/级，奖励 +10%/级" },
+  { id: "relic_troupe", name: "天团引力灯塔", desc: "全面放大官方 AI 天团来访积分与增益倍率", maxLevel: 20, baseCost: 3, costStep: 2, perLevelLabel: "天团奖励与增益 +12%/级" },
+  { id: "relic_singularity", name: "复利奇点圣炉", desc: "为全堡产速叠加跨纪元永久全局光环", maxLevel: 20, baseCost: 4, costStep: 3, perLevelLabel: "全堡永久产速 +18%/级" },
+];
+
+/** Multi-month Idle Expeditions (15m / 2h / 8h / 24h) */
+export const EXPEDITION_CATALOG = [
+  {
+    id: "exp_15m",
+    name: "管道快修巡检",
+    durationSec: 15 * 60,
+    durationLabel: "15 分钟",
+    points: 35,
+    seasonXp: 35,
+    tickets: 0,
+    invites: 0,
+    starCores: 0,
+    shardChance: 0.45,
+    ticketChance: 0.35,
+    grantChip: false,
+    summary: "35 积分 + 35 赛季经验，概率掉扭蛋币/小马碎片",
+    flavor: "顺手紧固了 B2 液冷铜阀，还从管道缝里摸出备用补给箱",
+  },
+  {
+    id: "exp_2h",
+    name: "深岩晶石勘探",
+    durationSec: 2 * 3600,
+    durationLabel: "2 小时",
+    points: 115,
+    seasonXp: 80,
+    tickets: 1,
+    invites: 0,
+    starCores: 0,
+    shardChance: 0.85,
+    ticketChance: 1.0,
+    grantChip: false,
+    summary: "115 积分 + 1 扭蛋币 + 80 赛季经验 + 高概率碎片",
+    flavor: "沿着金色矿脉凿出整箱高纯晶石，顺带给全队带回冰红茶",
+  },
+  {
+    id: "exp_8h",
+    name: "跨站光纤押运",
+    durationSec: 8 * 3600,
+    durationLabel: "8 小时",
+    points: 290,
+    seasonXp: 180,
+    tickets: 2,
+    invites: 1,
+    starCores: 1,
+    shardChance: 1.0,
+    ticketChance: 1.0,
+    grantChip: false,
+    summary: "290 积分 + 2 扭蛋币 + 1 邀请函 + 1 星核 + 180 经验",
+    flavor: "连夜打通 Sub2API 高速干线，满载加密晶块与星核平安返航",
+  },
+  {
+    id: "exp_24h",
+    name: "异界大模型淘金",
+    durationSec: 24 * 3600,
+    durationLabel: "24 小时",
+    points: 720,
+    seasonXp: 360,
+    tickets: 4,
+    invites: 1,
+    starCores: 2,
+    shardChance: 1.0,
+    ticketChance: 1.0,
+    grantChip: true,
+    summary: "720 积分 + 4 扭蛋币 + 2 星核 + 必得增益芯片 + 360 经验",
+    flavor: "在万亿参数星云深处满载而归，抱回稀有芯片与高能星核",
+  },
+];
+
+/** 24 Lifetime Achievements (each grants permanent +2% global yield -> up to +48%!) */
+export const ACHIEVEMENT_CATALOG = [
+  { id: "ach_depth_b3", category: "掘进", name: "茶水间开张", desc: "向下开挖至 B3 茶水扭蛋层", metric: "unlockedUnderground", target: 3, points: 35, tickets: 1, starCores: 0 },
+  { id: "ach_depth_b6", category: "掘进", name: "百亿炼丹师", desc: "向下开挖至 B6 模型炼丹房", metric: "unlockedUnderground", target: 6, points: 120, tickets: 2, starCores: 1 },
+  { id: "ach_depth_b10", category: "掘进", name: "地心穿透者", desc: "打通全部 10 层地下算力地堡", metric: "unlockedUnderground", target: 10, points: 400, tickets: 5, starCores: 3 },
+  { id: "ach_up_10", category: "建设", name: "装修起步", desc: "累计完成 10 次楼层建设升级", metric: "totalUpgrades", target: 10, points: 40, tickets: 1, starCores: 0 },
+  { id: "ach_up_50", category: "建设", name: "基建狂马", desc: "累计完成 50 次楼层建设升级", metric: "totalUpgrades", target: 50, points: 160, tickets: 2, starCores: 1 },
+  { id: "ach_up_200", category: "建设", name: "地下建筑大师", desc: "累计完成 200 次楼层建设升级", metric: "totalUpgrades", target: 200, points: 500, tickets: 5, starCores: 4 },
+  { id: "ach_earn_500", category: "收益", name: "第一桶算力金", desc: "累计收获 500 放置与互动积分", metric: "lifetimePoints", target: 500, points: 30, tickets: 1, starCores: 0 },
+  { id: "ach_earn_5k", category: "收益", name: "万分地堡主", desc: "累计收获 5,000 积分", metric: "lifetimePoints", target: 5_000, points: 100, tickets: 2, starCores: 1 },
+  { id: "ach_earn_50k", category: "收益", name: "算力大亨", desc: "累计收获 50,000 积分", metric: "lifetimePoints", target: 50_000, points: 300, tickets: 4, starCores: 2 },
+  { id: "ach_earn_500k", category: "收益", name: "算力帝国领袖", desc: "累计收获 500,000 积分", metric: "lifetimePoints", target: 500_000, points: 900, tickets: 8, starCores: 5 },
+  { id: "ach_crew_5", category: "马团", name: "五马临门", desc: "招募或收集 5 位 3A 小马船员", metric: "crewCollected", target: 5, points: 60, tickets: 1, starCores: 0 },
+  { id: "ach_crew_10", category: "马团", name: "十全马团长", desc: "集齐全部 10 位 3A 小马船员", metric: "crewCollected", target: 10, points: 240, tickets: 3, starCores: 2 },
+  { id: "ach_exp_3", category: "远征", name: "初次探险", desc: "累计完成 3 次地心远征派遣", metric: "expeditionsDone", target: 3, points: 50, tickets: 1, starCores: 0 },
+  { id: "ach_exp_20", category: "远征", name: "资深勘探队长", desc: "累计完成 20 次地心远征派遣", metric: "expeditionsDone", target: 20, points: 180, tickets: 3, starCores: 2 },
+  { id: "ach_exp_80", category: "远征", name: "星海远征传奇", desc: "累计完成 80 次地心远征派遣", metric: "expeditionsDone", target: 80, points: 480, tickets: 6, starCores: 4 },
+  { id: "ach_chip_6", category: "芯片", name: "芯片收藏家", desc: "解锁 6 枚不同楼层增益芯片", metric: "chipsCollected", target: 6, points: 70, tickets: 1, starCores: 0 },
+  { id: "ach_chip_12", category: "芯片", name: "满槽超频师", desc: "集齐全部 12 枚楼层增益芯片", metric: "chipsCollected", target: 12, points: 260, tickets: 3, starCores: 2 },
+  { id: "ach_vip_4", category: "天团", name: "天团熟客", desc: "邂逅 4 位官方 AI 天团成员", metric: "vipsMet", target: 4, points: 60, tickets: 1, starCores: 0 },
+  { id: "ach_vip_8", category: "天团", name: "全员挚友", desc: "集齐全部 8 位官方 AI 天团邂逅", metric: "vipsMet", target: 8, points: 240, tickets: 3, starCores: 2 },
+  { id: "ach_chk_7", category: "常青", name: "七日全勤", desc: "累计每日开堡签到 7 天", metric: "totalCheckins", target: 7, points: 80, tickets: 2, starCores: 1 },
+  { id: "ach_chk_30", category: "常青", name: "月度劳模", desc: "累计每日开堡签到 30 天", metric: "totalCheckins", target: 30, points: 320, tickets: 5, starCores: 3 },
+  { id: "ach_chk_90", category: "常青", name: "季度常青堡主", desc: "累计每日开堡签到 90 天", metric: "totalCheckins", target: 90, points: 900, tickets: 10, starCores: 8 },
+  { id: "ach_era_2", category: "飞升", name: "初登新纪元", desc: "完成第 1 次地堡算力飞升", metric: "era", target: 2, points: 180, tickets: 3, starCores: 2 },
+  { id: "ach_era_5", category: "飞升", name: "永恒算力纪元", desc: "推进至第 5 算力纪元", metric: "era", target: 5, points: 800, tickets: 8, starCores: 6 },
+];
+
+export const ERA_TITLES = [
+  "纪元 I 红砖初创",
+  "纪元 II 深蓝超算",
+  "纪元 III 黑曜量子",
+  "纪元 IV 戴森星港",
+  "纪元 V 银河算力网",
+  "纪元 VI 永恒奇点帝国",
+];
+
+const EVENT_REWARDS = {
+  steam_vent: { points: 3, label: "液冷铜管泄压散热" },
+  feed_coffee: { points: 2, label: "投喂冰红茶提神" },
+  mine_crystal: { points: 5, label: "深层采集高能算力晶石" },
+  pet_cat: { points: 2, label: "B3 撸沙发招财橘猫" },
+};
+
+const DEFAULT_UNLOCKED = ["orange_cat"];
+const DEFAULT_EQUIPPED = { pet: "orange_cat", desk: "", gear: "", trophy: "" };
+
+function shanghaiDayKey(now = new Date()) {
+  const shifted = new Date(now.getTime() + 8 * 3600 * 1000);
+  return shifted.toISOString().slice(0, 10);
+}
+
+function shanghaiMonthKey(now = new Date()) {
+  return shanghaiDayKey(now).slice(0, 7);
+}
+
+function shanghaiPrevDayKey(now = new Date()) {
+  return shanghaiDayKey(new Date(now.getTime() - 86400 * 1000));
+}
+
+function shanghaiWeekKey(now = new Date()) {
+  const shifted = new Date(now.getTime() + 8 * 3600 * 1000);
+  const d = new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+export function seasonRewardForLevel(level) {
+  const lv = Math.max(1, Math.min(SEASON_MAX_LEVEL, Math.trunc(level)));
+  const isMajor = lv % 10 === 0;
+  const isMid = lv % 5 === 0 && !isMajor;
+  const points = isMajor ? 150 + lv * 4 : isMid ? 70 + lv * 2 : 25 + lv * 2;
+  const tickets = isMajor ? 3 : isMid ? 2 : lv % 2 === 0 ? 1 : 0;
+  const invites = isMajor ? 2 : isMid ? 1 : 0;
+  const starCores = isMajor ? 2 : lv === 15 || lv === 25 ? 1 : 0;
+  const parts = [`${points} 积分`];
+  if (tickets) parts.push(`${tickets} 扭蛋币`);
+  if (invites) parts.push(`${invites} 邀请函`);
+  if (starCores) parts.push(`${starCores} 星核`);
+  return { level: lv, points, tickets, invites, starCores, summary: parts.join(" + ") };
+}
+
+export function floorMaxLevelForEra(baseMax, era = 1) {
+  return Math.min(35, baseMax + Math.max(0, era - 1) * 5);
+}
+
+export function floorUpgradeCostForLevel(def, curLevel) {
+  if (curLevel < 1) return def.upgradeCosts[0];
+  if (curLevel - 1 < def.upgradeCosts.length) return def.upgradeCosts[curLevel - 1];
+  const last = def.upgradeCosts[def.upgradeCosts.length - 1];
+  const extraSteps = curLevel - def.upgradeCosts.length;
+  return Math.round(last * Math.pow(1.48, extraSteps));
+}
+
+export function floorMilestoneMultiplier(level) {
+  if (level >= 25) return Number((4.6 * Math.pow(1.45, Math.floor((level - 20) / 5))).toFixed(2));
+  if (level >= 20) return 4.6;
+  if (level >= 15) return 3.2;
+  if (level >= 10) return 2.2;
+  if (level >= 5) return 1.5;
+  return 1.0;
+}
+
+export function nextFloorMilestone(level, maxLevel) {
+  const nextTarget = Math.ceil((level + 1) / 5) * 5;
+  if (nextTarget > maxLevel) return null;
+  return {
+    targetLevel: nextTarget,
+    levelsLeft: nextTarget - level,
+    nextMult: floorMilestoneMultiplier(nextTarget),
+  };
+}
+
+function defaultBunkerState(nowMs = Date.now()) {
+  const floors = {};
+  for (const f of BUNKER_FLOORS) {
+    const startOpen = f.id === "surface" || f.id === "b1" || f.id === "b2";
+    floors[f.id] = {
+      unlocked: startOpen,
+      level: startOpen ? 1 : 0,
+      chips: f.id === "b2" ? ["copper_turbo"] : [],
+    };
+  }
+  return {
+    floors,
+    crew: {
+      wrench_qiang: { stars: 1, shards: 0, assignedFloor: "b2" },
+      tea_ju: { stars: 1, shards: 0, assignedFloor: "b1" },
+    },
+    chips: {
+      copper_turbo: { count: 1, level: 1 },
+    },
+    tech: {},
+    vipsMet: {},
+    gacha: { tickets: 2, totalRolls: 0, pitySr: 0, pitySsr: 0 },
+    vipInvites: 2,
+    activeVipBuffUntil: 0,
+    activeVipBuffPct: 0,
+    claimedMilestones: {},
+    lastCollectAt: nowMs - 2 * 3600 * 1000,
+    // Multi-month progression state
+    era: 1,
+    starCores: 0,
+    totalStarCoresEarned: 0,
+    relics: {},
+    expeditions: [],
+    streak: { current: 0, best: 0, totalCheckins: 0, lastDay: "", monthlyMedals: 0 },
+    season: { monthKey: shanghaiMonthKey(new Date(nowMs)), xp: 0, claimedLevels: [], completedSeasons: 0 },
+    stats: { lifetimePoints: 80, totalUpgrades: 0, expeditionsDone: 0, eventsTotal: 0, vipsTotal: 0 },
+    claimedAchievements: [],
+  };
+}
+
+function normalizeBunkerState(raw, nowMs = Date.now()) {
+  const def = defaultBunkerState(nowMs);
+  const b = raw && typeof raw === "object" ? raw : {};
+  const era = Math.max(1, Math.trunc(Number(b.era || 1)));
+  const floors = {};
+  for (const f of BUNKER_FLOORS) {
+    const prev = b.floors?.[f.id] ?? def.floors[f.id];
+    const cap = floorMaxLevelForEra(f.maxLevel, era);
+    floors[f.id] = {
+      unlocked: Boolean(prev?.unlocked),
+      level: prev?.unlocked ? Math.max(1, Math.min(cap, Number(prev.level) || 1)) : 0,
+      chips: Array.isArray(prev?.chips) ? prev.chips.filter(Boolean).slice(0, 3) : [],
+    };
+  }
+  const tech = {};
+  for (const t of TECH_CATALOG) {
+    tech[t.id] = Math.max(0, Math.min(t.maxLevel, Math.trunc(Number(b.tech?.[t.id] || 0))));
+  }
+  const relics = {};
+  for (const r of RELIC_CATALOG) {
+    relics[r.id] = Math.max(0, Math.min(r.maxLevel, Math.trunc(Number(b.relics?.[r.id] || 0))));
+  }
+  const curMonth = shanghaiMonthKey(new Date(nowMs));
+  const rawSeason = b.season && typeof b.season === "object" ? b.season : def.season;
+  const sameMonth = rawSeason.monthKey === curMonth;
+  const completedSeasons =
+    Math.max(0, Math.trunc(Number(rawSeason.completedSeasons || 0))) +
+    (!sameMonth && Number(rawSeason.xp || 0) >= SEASON_MAX_LEVEL * SEASON_XP_PER_LEVEL ? 1 : 0);
+
+  return {
+    floors,
+    crew: b.crew && typeof b.crew === "object" ? b.crew : def.crew,
+    chips: b.chips && typeof b.chips === "object" ? b.chips : def.chips,
+    tech,
+    vipsMet: b.vipsMet && typeof b.vipsMet === "object" ? b.vipsMet : {},
+    gacha: {
+      tickets: Number.isFinite(Number(b.gacha?.tickets)) ? Math.max(0, Number(b.gacha.tickets)) : def.gacha.tickets,
+      totalRolls: Math.max(0, Number(b.gacha?.totalRolls || 0)),
+      pitySr: Math.max(0, Number(b.gacha?.pitySr || 0)),
+      pitySsr: Math.max(0, Number(b.gacha?.pitySsr || 0)),
+    },
+    vipInvites: Number.isFinite(Number(b.vipInvites)) ? Math.max(0, Number(b.vipInvites)) : def.vipInvites,
+    activeVipBuffUntil: Number(b.activeVipBuffUntil || 0),
+    activeVipBuffPct: Number(b.activeVipBuffPct || 0),
+    claimedMilestones: b.claimedMilestones && typeof b.claimedMilestones === "object" ? b.claimedMilestones : {},
+    lastCollectAt: Number(b.lastCollectAt || def.lastCollectAt),
+    era,
+    starCores: Math.max(0, Math.trunc(Number(b.starCores || 0))),
+    totalStarCoresEarned: Math.max(0, Math.trunc(Number(b.totalStarCoresEarned || 0))),
+    relics,
+    expeditions: Array.isArray(b.expeditions) ? b.expeditions.slice(0, 4) : [],
+    streak: {
+      current: Math.max(0, Math.trunc(Number(b.streak?.current || 0))),
+      best: Math.max(0, Math.trunc(Number(b.streak?.best || 0))),
+      totalCheckins: Math.max(0, Math.trunc(Number(b.streak?.totalCheckins || 0))),
+      lastDay: String(b.streak?.lastDay || ""),
+      monthlyMedals: Math.max(0, Math.trunc(Number(b.streak?.monthlyMedals || 0))),
+    },
+    season: {
+      monthKey: curMonth,
+      xp: sameMonth ? Math.max(0, Math.trunc(Number(rawSeason.xp || 0))) : 0,
+      claimedLevels: sameMonth && Array.isArray(rawSeason.claimedLevels) ? rawSeason.claimedLevels.map(Number) : [],
+      completedSeasons,
+    },
+    stats: {
+      lifetimePoints: Math.max(0, Math.trunc(Number(b.stats?.lifetimePoints || 80))),
+      totalUpgrades: Math.max(0, Math.trunc(Number(b.stats?.totalUpgrades || 0))),
+      expeditionsDone: Math.max(0, Math.trunc(Number(b.stats?.expeditionsDone || 0))),
+      eventsTotal: Math.max(0, Math.trunc(Number(b.stats?.eventsTotal || 0))),
+      vipsTotal: Math.max(0, Math.trunc(Number(b.stats?.vipsTotal || 0))),
+    },
+    claimedAchievements: Array.isArray(b.claimedAchievements) ? b.claimedAchievements : [],
+  };
+}
+
+function emptyState() {
+  return { users: {}, stationKudos: {} };
+}
+
+function chipScaleForLevel(level) {
+  return 1 + (Math.max(1, Math.min(5, level)) - 1) * 0.3;
+}
+
+function slotsForLevel(level) {
+  if (level >= 7) return 3;
+  if (level >= 3) return 2;
+  return 1;
+}
+
+function techNextCost(def, curLevel) {
+  if (curLevel >= def.maxLevel) return null;
+  return Math.round(def.baseCost * Math.pow(def.costMult, curLevel));
+}
+
+function relicNextCost(def, curLevel) {
+  if (curLevel >= def.maxLevel) return null;
+  return def.baseCost + curLevel * def.costStep;
+}
+
+export function computeBunkerMetrics(rawBunker, nowMs = Date.now(), weekKey = shanghaiWeekKey(new Date(nowMs))) {
+  const bunker = normalizeBunkerState(rawBunker, nowMs);
+  const era = bunker.era;
+
+  const techList = TECH_CATALOG.map((def) => {
+    const level = bunker.tech[def.id] || 0;
+    let currentEffect = "未研发";
+    if (level > 0) {
+      if (def.id === "drilling") currentEffect = `建造成本 -${level * 3}%`;
+      else if (def.id === "battery") currentEffect = `离线蓄能 +${(level * 1.5).toFixed(1)}h`;
+      else if (def.id === "compound") currentEffect = `全堡产出 +${level * 8}%`;
+      else if (def.id === "elevator") currentEffect = `岗位共鸣 +${level * 5}%`;
+      else if (def.id === "vip_magnet") currentEffect = `天团奖励 +${level * 10}%`;
+      else if (def.id === "gacha_luck") currentEffect = `高阶掉率 +${(level * 1.2).toFixed(1)}%`;
+    }
+    return { ...def, level, nextCost: techNextCost(def, level), currentEffect };
+  });
+
+  const relicList = RELIC_CATALOG.map((def) => {
+    const level = bunker.relics[def.id] || 0;
+    let currentEffect = "未激活";
+    if (level > 0) {
+      if (def.id === "relic_drill") currentEffect = `飞升初始 +${level * 120} 积分，造价 -${level * 2}%`;
+      else if (def.id === "relic_crit") currentEffect = `2x 暴击概率 ${Math.min(100, level * 5)}%`;
+      else if (def.id === "relic_battery") currentEffect = `离线蓄能 +${(level * 2.4).toFixed(1)}h`;
+      else if (def.id === "relic_expedition") currentEffect = `耗时 -${(level * 2.5).toFixed(1)}%，奖励 +${level * 10}%`;
+      else if (def.id === "relic_troupe") currentEffect = `天团收益 +${level * 12}%`;
+      else if (def.id === "relic_singularity") currentEffect = `全堡永久产速 +${level * 18}%`;
+    }
+    return { ...def, level, nextCost: relicNextCost(def, level), currentEffect };
+  });
+
+  const relicDrillLv = bunker.relics.relic_drill || 0;
+  const relicCritLv = bunker.relics.relic_crit || 0;
+  const relicBatteryLv = bunker.relics.relic_battery || 0;
+  const relicExpLv = bunker.relics.relic_expedition || 0;
+  const relicTroupeLv = bunker.relics.relic_troupe || 0;
+  const relicSingularityLv = bunker.relics.relic_singularity || 0;
+
+  const drillingDiscount = Math.min(0.6, (bunker.tech.drilling || 0) * 0.03 + relicDrillLv * 0.02);
+  const techOfflineHours = (bunker.tech.battery || 0) * 1.5 + relicBatteryLv * 2.4;
+  const techCompoundPct = (bunker.tech.compound || 0) * 8;
+  const techResonancePct = (bunker.tech.elevator || 0) * 5;
+  const techVipPct = (bunker.tech.vip_magnet || 0) * 10 + relicTroupeLv * 12;
+  const techGachaLuck = (bunker.tech.gacha_luck || 0) * 0.012;
+  const critChancePct = Math.min(100, relicCritLv * 5);
+
+  const equippedMap = new Map();
+  let globalChipPct = 0;
+  let offlineHoursBonus = 0;
+  let eventPointsBonus = 0;
+  let overclockChipBonus = 0;
+  let vipBonusPct = techVipPct;
+  let globalCrewResonanceBonus = techResonancePct;
+
+  for (const f of BUNKER_FLOORS) {
+    if (f.id === "surface") continue;
+    const fState = bunker.floors[f.id];
+    if (!fState?.unlocked) continue;
+    const maxSlots = slotsForLevel(fState.level);
+    const activeChips = (fState.chips || []).slice(0, maxSlots);
+    activeChips.forEach((cid, slotIndex) => {
+      const cdef = CHIP_CATALOG.find((c) => c.id === cid);
+      const ownedRec = bunker.chips[cid];
+      if (!cdef || !ownedRec || ownedRec.count <= 0) return;
+      const lvl = Math.max(1, Math.min(5, Number(ownedRec.level) || 1));
+      const scale = chipScaleForLevel(lvl);
+      globalChipPct += Math.round(cdef.globalPct * scale);
+      offlineHoursBonus += cdef.offlineHoursBonus;
+      eventPointsBonus += cdef.eventPointsBonus;
+      overclockChipBonus += Number((cdef.overclockBonus * scale).toFixed(2));
+      vipBonusPct += Math.round(cdef.vipBonusPct * scale);
+      globalCrewResonanceBonus += Math.round((cdef.crewResonancePct || 0) * scale);
+      const arr = equippedMap.get(cid) || [];
+      arr.push({ floorId: f.id, slotIndex });
+      equippedMap.set(cid, arr);
+    });
+  }
+
+  const busyCrewIds = new Set(bunker.expeditions.map((e) => e.crewId));
+  const crewList = CREW_CATALOG.map((def) => {
+    const owned = Boolean(bunker.crew[def.id]);
+    const rec = bunker.crew[def.id] ?? { stars: 0, shards: 0, assignedFloor: "" };
+    const stars = owned ? Math.max(1, Math.min(5, Number(rec.stars) || 1)) : 0;
+    const assignedFloor = owned && rec.assignedFloor && bunker.floors[rec.assignedFloor]?.unlocked ? rec.assignedFloor : "";
+    const resonating = Boolean(assignedFloor && (assignedFloor === def.specialtyFloor || def.id === "star_admiral"));
+    const starMult = owned ? 1 + (stars - 1) * 0.25 : 0;
+    const resMult = resonating ? 1 + globalCrewResonanceBonus / 100 : 0.55;
+    const powerPct = owned ? Math.round(def.specialtyBonus * starMult * resMult) : def.specialtyBonus;
+    const nextStarShards = owned && stars < 5 ? STAR_SHARDS[stars] : null;
+    return {
+      ...def,
+      owned,
+      stars,
+      shards: Math.max(0, Number(rec.shards || 0)),
+      nextStarShards,
+      assignedFloor,
+      resonating,
+      powerPct,
+      onExpedition: busyCrewIds.has(def.id),
+    };
+  });
+
+  const chipUpgradeCosts = [0, 35, 75, 140, 260];
+  const chipList = CHIP_CATALOG.map((def) => {
+    const rec = bunker.chips[def.id];
+    const owned = Boolean(rec && rec.count > 0);
+    const level = owned ? Math.max(1, Math.min(5, Number(rec.level) || 1)) : 1;
+    const upgradeCost = owned && level < 5 ? chipUpgradeCosts[level] : null;
+    return {
+      ...def,
+      owned,
+      count: owned ? Number(rec.count) : 0,
+      level,
+      maxLevel: 5,
+      upgradeCost,
+      equippedOn: equippedMap.get(def.id) || [],
+    };
+  });
+
+  const vips = AI_SQUAD_CATALOG.map((def) => {
+    const metCount = Math.max(0, Number(bunker.vipsMet[def.id] || 0));
+    return { ...def, metCount, met: metCount > 0 };
+  });
+
+  const crewCollected = crewList.filter((c) => c.owned).length;
+  const chipsCollected = chipList.filter((c) => c.owned).length;
+  const vipsMet = vips.filter((v) => v.met).length;
+  const codexSetBonuses =
+    (crewCollected === CREW_CATALOG.length ? 20 : 0) +
+    (chipsCollected === CHIP_CATALOG.length ? 20 : 0) +
+    (vipsMet === AI_SQUAD_CATALOG.length ? 25 : 0);
+
+  // Permanent meta-progression bonuses across months!
+  const achievementBonusPct = bunker.claimedAchievements.length * 2;
+  const medalBonusPct = bunker.streak.monthlyMedals * 5 + bunker.season.completedSeasons * 8;
+  const starCoreBonusPct = bunker.starCores * 10 + relicSingularityLv * 18;
+  const permanentBonusPct = (crewCollected + chipsCollected + vipsMet) * 3 + codexSetBonuses + achievementBonusPct + medalBonusPct + starCoreBonusPct;
+  const activeVipBuffPct = bunker.activeVipBuffUntil > nowMs ? bunker.activeVipBuffPct : 0;
+
+  let unlockedCount = 0;
+  let unlockedUnderground = 0;
+  let totalLevel = 0;
+  let baseHourlyYield = 0;
+  let hourlyYield = 0;
+  let deepestCode = "B1";
+
+  const floors = BUNKER_FLOORS.map((def) => {
+    const cur = bunker.floors[def.id];
+    const unlocked = Boolean(cur?.unlocked);
+    const maxLevel = floorMaxLevelForEra(def.maxLevel, era);
+    const level = unlocked ? Math.max(1, Math.min(maxLevel, Number(cur.level) || 1)) : 0;
+    const crewSlots = def.id === "surface" ? 0 : unlocked ? slotsForLevel(level) : 0;
+    const chipSlots = def.id === "surface" ? 0 : unlocked ? slotsForLevel(level) : 0;
+    const assignedCrew = crewList.filter((c) => c.assignedFloor === def.id);
+    const equippedChips = unlocked && def.id !== "surface" ? (cur.chips || []).slice(0, chipSlots) : [];
+    const milestoneMult = unlocked ? floorMilestoneMultiplier(level) : 1;
+    const nextMilestone = unlocked ? nextFloorMilestone(level, maxLevel) : null;
+
+    let floorBase = 0;
+    let effectiveYield = 0;
+    if (unlocked) {
+      unlockedCount += 1;
+      if (def.id !== "surface") {
+        unlockedUnderground += 1;
+        deepestCode = def.code;
+      }
+      totalLevel += level;
+      floorBase = Math.round(level * def.yieldPerLevel * milestoneMult);
+      baseHourlyYield += floorBase;
+
+      const crewPct = assignedCrew.reduce((s, c) => s + c.powerPct, 0);
+      const localChipPct = equippedChips.reduce((s, cid) => {
+        const cdef = CHIP_CATALOG.find((c) => c.id === cid);
+        const rec = bunker.chips[cid];
+        if (!cdef || !rec) return s;
+        return s + Math.round(cdef.floorPct * chipScaleForLevel(rec.level || 1));
+      }, 0);
+      const totalMult =
+        1 + (crewPct + localChipPct + globalChipPct + techCompoundPct + permanentBonusPct + activeVipBuffPct) / 100;
+      effectiveYield = Math.max(floorBase, Math.round(floorBase * totalMult));
+      hourlyYield += effectiveYield;
+    }
+
+    const rawNextCost = unlocked && level < maxLevel ? floorUpgradeCostForLevel(def, level) : null;
+    const nextUpgradeCost = rawNextCost !== null ? Math.max(10, Math.round(rawNextCost * (1 - drillingDiscount))) : null;
+    const discountedUnlockCost = def.unlockCost > 0 ? Math.max(10, Math.round(def.unlockCost * (1 - drillingDiscount))) : 0;
+
+    return {
+      ...def,
+      maxLevel,
+      unlocked,
+      level,
+      milestoneMult,
+      nextMilestone,
+      discountedUnlockCost,
+      tierName: unlocked ? def.tierNames[Math.min(def.tierNames.length - 1, level - 1)] : "未开挖岩层",
+      nextUpgradeCost,
+      crewSlots,
+      chipSlots,
+      assignedCrewIds: assignedCrew.map((c) => c.id),
+      equippedChipIds: equippedChips,
+      effectiveYield,
+    };
+  });
+
+  const starSum = crewList.reduce((s, c) => s + c.stars, 0);
+  const techSum = techList.reduce((s, t) => s + t.level, 0);
+  const prosperity = unlockedCount * 40 + totalLevel * 35 + starSum * 25 + chipsCollected * 20 + vipsMet * 30 + techSum * 20;
+  const offlineCapHours = Math.min(72, Number((8 + offlineHoursBonus + techOfflineHours).toFixed(1)));
+  const elapsedHours = Math.max(0, Math.min(offlineCapHours, (nowMs - (Number(bunker.lastCollectAt) || nowMs)) / 3600000));
+  const pendingCollect = Math.max(0, Math.floor(elapsedHours * hourlyYield));
+
+  // Prestige / Ascension calculation
+  const reqProsperity = 850 + (era - 1) * 450;
+  const reqUnderground = Math.min(10, 5 + Math.floor((era - 1) / 2));
+  const canAscend = prosperity >= reqProsperity || unlockedUnderground >= reqUnderground;
+  const ascendRewardCores = canAscend
+    ? Math.max(3, Math.floor(prosperity / 180) + unlockedUnderground + era)
+    : 0;
+  const eraTitle = ERA_TITLES[Math.min(ERA_TITLES.length - 1, era - 1)];
+
+  // Season pass state (Lv.1 -> Lv.30)
+  const seasonLevel = Math.min(SEASON_MAX_LEVEL, Math.floor(bunker.season.xp / SEASON_XP_PER_LEVEL));
+  const seasonCurrentLevelXp = seasonLevel >= SEASON_MAX_LEVEL ? SEASON_XP_PER_LEVEL : bunker.season.xp % SEASON_XP_PER_LEVEL;
+  const seasonRewards = Array.from({ length: SEASON_MAX_LEVEL }, (_, i) => {
+    const lv = i + 1;
+    const reward = seasonRewardForLevel(lv);
+    const unlockedLv = seasonLevel >= lv;
+    const claimed = bunker.season.claimedLevels.includes(lv);
+    return { ...reward, unlocked: unlockedLv, claimed, claimable: unlockedLv && !claimed };
+  });
+  const claimableSeasonCount = seasonRewards.filter((r) => r.claimable).length;
+
+  // Achievements progress
+  const metricValues = {
+    unlockedUnderground,
+    totalUpgrades: bunker.stats.totalUpgrades,
+    lifetimePoints: bunker.stats.lifetimePoints,
+    crewCollected,
+    expeditionsDone: bunker.stats.expeditionsDone,
+    chipsCollected,
+    vipsMet,
+    totalCheckins: bunker.streak.totalCheckins,
+    era,
+  };
+  const achievements = ACHIEVEMENT_CATALOG.map((def) => {
+    const progress = Math.max(0, Number(metricValues[def.metric] || 0));
+    const claimed = bunker.claimedAchievements.includes(def.id);
+    const completed = progress >= def.target;
+    return { ...def, progress: Math.min(def.target, progress), rawProgress: progress, completed, claimed, claimable: completed && !claimed };
+  });
+  const claimableAchievementCount = achievements.filter((a) => a.claimable).length;
+
+  // Expeditions view
+  const maxExpeditionSlots = relicExpLv >= 4 ? 3 : 2;
+  const expDurationMult = Math.max(0.5, 1 - relicExpLv * 0.025);
+  const expRewardMult = 1 + relicExpLv * 0.1;
+  const activeExpeditions = bunker.expeditions.map((e) => {
+    const def = EXPEDITION_CATALOG.find((x) => x.id === e.missionId) || EXPEDITION_CATALOG[0];
+    const crew = CREW_CATALOG.find((c) => c.id === e.crewId);
+    const remainingSec = Math.max(0, Math.ceil((e.endsAt - nowMs) / 1000));
+    return {
+      id: e.id,
+      missionId: e.missionId,
+      missionName: def.name,
+      crewId: e.crewId,
+      crewName: crew?.name || e.crewId,
+      startedAt: e.startedAt,
+      endsAt: e.endsAt,
+      remainingSec,
+      ready: remainingSec <= 0,
+    };
+  });
+  const readyExpeditionCount = activeExpeditions.filter((e) => e.ready).length;
+
+  return {
+    floors,
+    unlockedCount,
+    totalFloors: BUNKER_FLOORS.length,
+    totalLevel,
+    deepestCode,
+    prosperity,
+    baseHourlyYield,
+    hourlyYield,
+    offlineCapHours,
+    pendingCollect,
+    vipInvites: bunker.vipInvites,
+    activeVipBuffUntil: bunker.activeVipBuffUntil > nowMs ? bunker.activeVipBuffUntil : 0,
+    activeVipBuffPct,
+    overclockChipBonus: Number(overclockChipBonus.toFixed(2)),
+    crew: crewList,
+    chips: chipList,
+    tech: techList,
+    vips,
+    gacha: {
+      tickets: bunker.gacha.tickets,
+      singleCost: GACHA_SINGLE_COST,
+      tenCost: GACHA_TEN_COST,
+      totalRolls: bunker.gacha.totalRolls,
+      pitySr: bunker.gacha.pitySr,
+      pitySsr: bunker.gacha.pitySsr,
+    },
+    codex: {
+      crewCollected,
+      crewTotal: CREW_CATALOG.length,
+      chipsCollected,
+      chipsTotal: CHIP_CATALOG.length,
+      vipsMet,
+      vipsTotal: AI_SQUAD_CATALOG.length,
+      permanentBonusPct,
+      achievementBonusPct,
+      medalBonusPct,
+      starCoreBonusPct,
+    },
+    claimedMilestones: Array.isArray(bunker.claimedMilestones[weekKey]) ? bunker.claimedMilestones[weekKey] : [],
+    // Multi-month systems
+    prestige: {
+      era,
+      eraTitle,
+      starCores: bunker.starCores,
+      totalStarCoresEarned: bunker.totalStarCoresEarned,
+      starCoreBonusPct,
+      canAscend,
+      reqProsperity,
+      reqUnderground,
+      ascendRewardCores,
+      critChancePct,
+      relics: relicList,
+    },
+    streak: {
+      ...bunker.streak,
+      nextMilestoneDay: Math.ceil((bunker.streak.totalCheckins + 1) / 30) * 30,
+    },
+    season: {
+      monthKey: bunker.season.monthKey,
+      xp: bunker.season.xp,
+      level: seasonLevel,
+      maxLevel: SEASON_MAX_LEVEL,
+      xpPerLevel: SEASON_XP_PER_LEVEL,
+      currentLevelXp: seasonCurrentLevelXp,
+      completedSeasons: bunker.season.completedSeasons,
+      claimableCount: claimableSeasonCount,
+      rewards: seasonRewards,
+    },
+    expeditions: {
+      maxSlots: maxExpeditionSlots,
+      active: activeExpeditions,
+      readyCount: readyExpeditionCount,
+      catalog: EXPEDITION_CATALOG.map((m) => ({
+        ...m,
+        effectiveDurationSec: Math.max(60, Math.round(m.durationSec * expDurationMult)),
+        effectivePoints: Math.round(m.points * expRewardMult),
+      })),
+    },
+    achievements: {
+      list: achievements,
+      claimedCount: bunker.claimedAchievements.length,
+      totalCount: ACHIEVEMENT_CATALOG.length,
+      claimableCount: claimableAchievementCount,
+    },
+    _bonuses: { eventPointsBonus, overclockChipBonus, vipBonusPct, techGachaLuck, drillingDiscount, critChancePct, expDurationMult, expRewardMult, relicDrillLv },
+  };
+}
+
+function httpError(message, code, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  err.code = code;
+  return err;
+}
+
+export function createEngagementStore({ filePath = "" } = {}) {
+  let state = emptyState();
+
+  if (filePath) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        if (parsed && typeof parsed === "object" && parsed.users) {
+          state = { users: parsed.users || {}, stationKudos: parsed.stationKudos || {} };
+        }
+      }
+    } catch {
+      state = emptyState();
+    }
+  }
+
+  function persist() {
+    if (!filePath) return;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
+      fs.renameSync(tmp, filePath);
+    } catch {
+      // Best-effort persistence
+    }
+  }
+
+  function ensureUser(userKey, displayName = "", nowMs = Date.now()) {
+    const key = String(userKey);
+    if (!state.users[key]) {
+      state.users[key] = {
+        name: displayName || `玩家 ${key}`,
+        gamePoints: 80,
+        allTimeBest: 0,
+        weekKey: "",
+        weekBest: 0,
+        daily: {},
+        unlockedDecor: [...DEFAULT_UNLOCKED],
+        equippedDecor: { ...DEFAULT_EQUIPPED },
+        bunker: defaultBunkerState(nowMs),
+      };
+    } else {
+      if (displayName && displayName !== state.users[key].name) state.users[key].name = displayName;
+      state.users[key].bunker = normalizeBunkerState(state.users[key].bunker, nowMs);
+    }
+    return state.users[key];
+  }
+
+  function ensureDaily(user, day) {
+    if (!user.daily[day]) {
+      user.daily[day] = {
+        checkin: false,
+        practice_clear: false,
+        boss_poke: false,
+        kudos_give: false,
+        kudosTarget: null,
+        eventsHandled: 0,
+        upgradesToday: 0,
+      };
+    }
+    return user.daily[day];
+  }
+
+  function addPoints(user, amount) {
+    const delta = Math.max(0, Math.round(amount));
+    if (delta <= 0) return;
+    user.gamePoints += delta;
+    user.bunker.stats.lifetimePoints = Number(user.bunker.stats.lifetimePoints || 0) + delta;
+  }
+
+  function addSeasonXp(user, xp) {
+    const delta = Math.max(0, Math.round(xp));
+    if (delta <= 0) return;
+    user.bunker.season.xp = Math.min(SEASON_MAX_LEVEL * SEASON_XP_PER_LEVEL, Number(user.bunker.season.xp || 0) + delta);
+  }
+
+  function getBunkerLeaderboard(currentKey, nowMs = Date.now()) {
+    return Object.entries(state.users)
+      .map(([uid, u]) => {
+        const m = computeBunkerMetrics(u.bunker, nowMs);
+        return {
+          userId: Number(uid) || uid,
+          name: u.name,
+          deepestCode: m.deepestCode,
+          totalLevel: m.totalLevel,
+          prosperity: m.prosperity,
+          era: m.prestige.era,
+          self: String(uid) === String(currentKey),
+        };
+      })
+      .sort((a, b) => b.era - a.era || b.prosperity - a.prosperity || b.totalLevel - a.totalLevel)
+      .slice(0, 10)
+      .map((row, idx) => ({ rank: idx + 1, ...row }));
+  }
+
+  function getView(userKey, displayName = "", now = new Date()) {
+    const day = shanghaiDayKey(now);
+    const weekKey = shanghaiWeekKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    const { _bonuses, ...bunkerMetrics } = computeBunkerMetrics(user.bunker, now.getTime(), weekKey);
+
+    const practiceLeaderboard = Object.entries(state.users)
+      .filter(([, u]) => u.weekKey === weekKey && u.weekBest > 0)
+      .sort((a, b) => b[1].weekBest - a[1].weekBest)
+      .slice(0, 8)
+      .map(([uid, u], idx) => ({
+        rank: idx + 1,
+        userId: Number(uid) || uid,
+        name: u.name,
+        score: u.weekBest,
+        self: String(uid) === String(userKey),
+      }));
+
+    const quests = [
+      { key: "checkin", label: "每日开堡签到", description: "连签逐日递增奖励 + 1 扭蛋币 + 60 赛季经验", rewardPoints: 15, done: Boolean(daily.checkin) },
+      { key: "bunker_upgrade", label: "建设升级一层", description: "升级任意楼层或向下开挖（+10 积分 + 35 经验）", rewardPoints: 10, done: Number(daily.upgradesToday || 0) > 0 },
+      { key: "boss_poke", label: "汇报牛老板", description: `点击 B1 牛老板互动满 ${BOSS_POKE_THRESHOLD} 次（+5 积分 + 25 经验）`, rewardPoints: 5, done: Boolean(daily.boss_poke) },
+      { key: "kudos_give", label: "请同站喝咖啡", description: "给榜上大佬送一杯冰红茶（+5 积分 + 25 经验）", rewardPoints: 5, done: Boolean(daily.kudos_give) },
+    ];
+
+    return {
+      day,
+      weekKey,
+      gamePoints: user.gamePoints,
+      quests,
+      completedQuestCount: quests.filter((q) => q.done).length,
+      totalQuestCount: quests.length,
+      myPracticeBest: user.allTimeBest,
+      myPracticeWeekBest: user.weekKey === weekKey ? user.weekBest : 0,
+      practiceLeaderboard,
+      kudosGivenToday: Boolean(daily.kudos_give),
+      kudosTargetUserId: daily.kudosTarget,
+      stationKudos: { ...state.stationKudos },
+      eventsHandledToday: Number(daily.eventsHandled || 0),
+      maxDailyEvents: MAX_DAILY_EVENTS,
+      decor: {
+        catalog: DECOR_CATALOG,
+        unlocked: [...user.unlockedDecor],
+        equipped: { ...DEFAULT_EQUIPPED, ...user.equippedDecor },
+      },
+      bunker: {
+        ...bunkerMetrics,
+        leaderboard: getBunkerLeaderboard(userKey, now.getTime()),
+      },
+    };
+  }
+
+  function checkin(userKey, displayName = "", now = new Date()) {
+    const day = shanghaiDayKey(now);
+    const prevDay = shanghaiPrevDayKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    let awardedPoints = 0;
+    let streakBonusMsg = "";
+    const alreadyDone = Boolean(daily.checkin);
+    if (!alreadyDone) {
+      daily.checkin = true;
+      const st = user.bunker.streak;
+      st.current = st.lastDay === prevDay ? st.current + 1 : 1;
+      st.best = Math.max(st.best, st.current);
+      st.totalCheckins += 1;
+      st.lastDay = day;
+
+      awardedPoints = 15 + Math.min(30, (st.current - 1) * 3);
+      addPoints(user, awardedPoints);
+      user.bunker.gacha.tickets += 1;
+      addSeasonXp(user, 60);
+
+      if (st.current % 7 === 0) {
+        user.bunker.gacha.tickets += 2;
+        user.bunker.vipInvites += 1;
+        streakBonusMsg = `连续 ${st.current} 天额外送 2 扭蛋币与 1 邀请函`;
+      }
+      if (st.totalCheckins % 30 === 0) {
+        st.monthlyMedals += 1;
+        user.bunker.starCores += 2;
+        user.bunker.totalStarCoresEarned += 2;
+        streakBonusMsg = `累计 ${st.totalCheckins} 天颁授永久全勤勋章（全局 +5%）与 2 星核`;
+      }
+      persist();
+    }
+    return { awardedPoints, alreadyDone, streakBonusMsg, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function unlockFloor(userKey, floorId, displayName = "", now = new Date()) {
+    const def = BUNKER_FLOORS.find((f) => f.id === floorId);
+    if (!def) throw httpError("未知楼层", "unknown_floor");
+    const day = shanghaiDayKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    const cur = user.bunker.floors[def.id];
+    if (cur?.unlocked) {
+      return { unlocked: false, alreadyUnlocked: true, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+    }
+    const idx = BUNKER_FLOORS.findIndex((f) => f.id === floorId);
+    if (idx > 0) {
+      const prev = BUNKER_FLOORS[idx - 1];
+      if (!user.bunker.floors[prev.id]?.unlocked) {
+        throw httpError(`请先开挖上一层「${prev.code} ${prev.name}」`, "previous_floor_locked");
+      }
+    }
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    const cost = def.unlockCost > 0 ? Math.max(10, Math.round(def.unlockCost * (1 - metrics._bonuses.drillingDiscount))) : 0;
+    if (user.gamePoints < cost) throw httpError(`积分不足，开挖 ${def.code} 需要 ${cost} 积分`, "insufficient_points");
+    user.gamePoints -= cost;
+    user.bunker.floors[def.id] = { unlocked: true, level: 1, chips: [] };
+    user.bunker.stats.totalUpgrades += 1;
+    let questBonus = 0;
+    if (!daily.upgradesToday) {
+      questBonus = 10;
+      addPoints(user, questBonus);
+    }
+    daily.upgradesToday = Number(daily.upgradesToday || 0) + 1;
+    addSeasonXp(user, 50);
+    persist();
+    return { unlocked: true, cost, questBonus, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function upgradeFloor(userKey, floorId, displayName = "", now = new Date()) {
+    const def = BUNKER_FLOORS.find((f) => f.id === floorId);
+    if (!def) throw httpError("未知楼层", "unknown_floor");
+    const day = shanghaiDayKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    const cur = user.bunker.floors[def.id];
+    const maxLevel = floorMaxLevelForEra(def.maxLevel, user.bunker.era);
+    if (!cur?.unlocked) throw httpError(`请先开挖解锁 ${def.code}`, "floor_locked");
+    if (cur.level >= maxLevel) throw httpError(`${def.code} 已升至本纪元上限 Lv.${maxLevel}`, "floor_max_level");
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    const rawCost = floorUpgradeCostForLevel(def, cur.level);
+    const cost = Math.max(10, Math.round(rawCost * (1 - metrics._bonuses.drillingDiscount)));
+    if (user.gamePoints < cost) throw httpError(`积分不足，升至 Lv.${cur.level + 1} 需要 ${cost} 积分`, "insufficient_points");
+    user.gamePoints -= cost;
+    cur.level += 1;
+    user.bunker.stats.totalUpgrades += 1;
+    let questBonus = 0;
+    if (!daily.upgradesToday) {
+      questBonus = 10;
+      addPoints(user, questBonus);
+    }
+    daily.upgradesToday = Number(daily.upgradesToday || 0) + 1;
+    addSeasonXp(user, 35);
+    const hitMilestone = cur.level % 5 === 0;
+    persist();
+    return {
+      upgraded: true,
+      floorId: def.id,
+      newLevel: cur.level,
+      hitMilestone,
+      milestoneMult: floorMilestoneMultiplier(cur.level),
+      tierName: def.tierNames[Math.min(def.tierNames.length - 1, cur.level - 1)],
+      cost,
+      questBonus,
+      balance: user.gamePoints,
+      engagement: getView(userKey, displayName, now),
+    };
+  }
+
+  function upgradeTech(userKey, techId, displayName = "", now = new Date()) {
+    const def = TECH_CATALOG.find((t) => t.id === techId);
+    if (!def) throw httpError("未知地堡科技", "unknown_tech");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const cur = user.bunker.tech[def.id] || 0;
+    if (cur >= def.maxLevel) throw httpError(`${def.name} 已研发至满级`, "tech_max_level");
+    const cost = techNextCost(def, cur);
+    if (user.gamePoints < cost) throw httpError(`积分不足，研发需 ${cost} 积分`, "insufficient_points");
+    user.gamePoints -= cost;
+    user.bunker.tech[def.id] = cur + 1;
+    addSeasonXp(user, 30);
+    persist();
+    return { upgraded: true, techId: def.id, newLevel: cur + 1, cost, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function collectIdleYield(userKey, displayName = "", now = new Date()) {
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    let collected = metrics.pendingCollect;
+    let critical = false;
+    if (collected > 0) {
+      if (Math.random() * 100 < metrics._bonuses.critChancePct) {
+        critical = true;
+        collected = Math.round(collected * 2);
+      }
+      addPoints(user, collected);
+      addSeasonXp(user, 25);
+      user.bunker.lastCollectAt = now.getTime();
+      persist();
+    }
+    return { collected, critical, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function handleBunkerEvent(userKey, kind, displayName = "", now = new Date()) {
+    const spec = EVENT_REWARDS[kind];
+    if (!spec) throw httpError("未知地堡事件类型", "unknown_event");
+    const day = shanghaiDayKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    let awardedPoints = 0;
+    let critical = false;
+    const reachedLimit = Number(daily.eventsHandled || 0) >= MAX_DAILY_EVENTS;
+    if (!reachedLimit) {
+      daily.eventsHandled = Number(daily.eventsHandled || 0) + 1;
+      awardedPoints = spec.points + Number(metrics._bonuses.eventPointsBonus || 0);
+      if (Math.random() * 100 < metrics._bonuses.critChancePct) {
+        critical = true;
+        awardedPoints *= 2;
+      }
+      addPoints(user, awardedPoints);
+      addSeasonXp(user, 15);
+      user.bunker.stats.eventsTotal += 1;
+      persist();
+    }
+    return {
+      kind,
+      label: spec.label,
+      awardedPoints,
+      critical,
+      reachedLimit,
+      eventsHandledToday: daily.eventsHandled,
+      maxDailyEvents: MAX_DAILY_EVENTS,
+      balance: user.gamePoints,
+      engagement: getView(userKey, displayName, now),
+    };
+  }
+
+  function startExpedition(userKey, missionId, crewId, displayName = "", now = new Date()) {
+    const mission = EXPEDITION_CATALOG.find((m) => m.id === missionId);
+    if (!mission) throw httpError("未知远征路线", "unknown_expedition");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const crewDef = CREW_CATALOG.find((c) => c.id === crewId);
+    if (!crewDef || !user.bunker.crew[crewId]) throw httpError("请派遣已拥有的小马船员", "crew_not_owned");
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    if (user.bunker.expeditions.length >= metrics.expeditions.maxSlots) {
+      throw httpError(`最多同时派遣 ${metrics.expeditions.maxSlots} 支远征队`, "expedition_slots_full");
+    }
+    if (user.bunker.expeditions.some((e) => e.crewId === crewId)) {
+      throw httpError(`${crewDef.name} 正在执行远征任务`, "crew_busy");
+    }
+    const durationSec = Math.max(60, Math.round(mission.durationSec * metrics._bonuses.expDurationMult));
+    const entry = {
+      id: `exp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      missionId: mission.id,
+      crewId,
+      startedAt: now.getTime(),
+      endsAt: now.getTime() + durationSec * 1000,
+    };
+    user.bunker.expeditions.push(entry);
+    persist();
+    return { started: true, expedition: entry, engagement: getView(userKey, displayName, now) };
+  }
+
+  function claimExpedition(userKey, expeditionId, displayName = "", now = new Date()) {
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const idx = user.bunker.expeditions.findIndex((e) => e.id === expeditionId);
+    if (idx < 0) throw httpError("未找到该远征记录", "expedition_not_found");
+    const entry = user.bunker.expeditions[idx];
+    if (entry.endsAt > now.getTime()) throw httpError("远征小队仍在返航途中", "expedition_not_ready");
+
+    const mission = EXPEDITION_CATALOG.find((m) => m.id === entry.missionId) || EXPEDITION_CATALOG[0];
+    const crewDef = CREW_CATALOG.find((c) => c.id === entry.crewId);
+    const crewRec = user.bunker.crew[entry.crewId];
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+
+    const stars = Math.max(1, Number(crewRec?.stars || 1));
+    const greatSuccess = Math.random() < Math.min(0.75, stars * 0.14);
+    const mult = metrics._bonuses.expRewardMult * (greatSuccess ? 1.5 : 1);
+    const pts = Math.round(mission.points * mult);
+    const tickets = mission.tickets + (mission.tickets === 0 && Math.random() < mission.ticketChance ? 1 : 0) + (greatSuccess ? 1 : 0);
+    const invites = mission.invites;
+    const starCores = mission.starCores;
+
+    addPoints(user, pts);
+    addSeasonXp(user, mission.seasonXp);
+    user.bunker.gacha.tickets += tickets;
+    user.bunker.vipInvites += invites;
+    user.bunker.starCores += starCores;
+    user.bunker.totalStarCoresEarned += starCores;
+    user.bunker.stats.expeditionsDone += 1;
+
+    const extras = [];
+    if (tickets) extras.push(`${tickets} 扭蛋币`);
+    if (invites) extras.push(`${invites} 邀请函`);
+    if (starCores) extras.push(`${starCores} 星核`);
+    if (crewRec && Math.random() < mission.shardChance) {
+      const addShards = greatSuccess ? 2 : 1;
+      crewRec.shards = Number(crewRec.shards || 0) + addShards;
+      extras.push(`${crewDef?.name || "小马"}碎片 +${addShards}`);
+    }
+    if (mission.grantChip) {
+      const pool = CHIP_CATALOG.filter((c) => c.rarity === "SR" || c.rarity === "SSR");
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (!user.bunker.chips[pick.id]) user.bunker.chips[pick.id] = { count: 1, level: 1 };
+      else user.bunker.chips[pick.id].count += 1;
+      extras.push(`芯片「${pick.name}」`);
+    }
+
+    user.bunker.expeditions.splice(idx, 1);
+    persist();
+    return {
+      claimed: true,
+      greatSuccess,
+      awardedPoints: pts,
+      report: `${crewDef?.name || "远征队"}${mission.flavor}，带回 ${pts} 积分${extras.length ? `与 ${extras.join("、")}` : ""}`,
+      engagement: getView(userKey, displayName, now),
+    };
+  }
+
+  function claimSeasonReward(userKey, level, displayName = "", now = new Date()) {
+    const lv = Math.trunc(Number(level) || 0);
+    if (lv < 1 || lv > SEASON_MAX_LEVEL) throw httpError("无效赛季等级", "invalid_season_level");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const curLevel = Math.min(SEASON_MAX_LEVEL, Math.floor(user.bunker.season.xp / SEASON_XP_PER_LEVEL));
+    if (curLevel < lv) throw httpError(`当前赛季等级 Lv.${curLevel}，尚未达成 Lv.${lv}`, "season_level_locked");
+    if (user.bunker.season.claimedLevels.includes(lv)) {
+      return { claimed: false, alreadyClaimed: true, engagement: getView(userKey, displayName, now) };
+    }
+    const reward = seasonRewardForLevel(lv);
+    user.bunker.season.claimedLevels.push(lv);
+    addPoints(user, reward.points);
+    user.bunker.gacha.tickets += reward.tickets;
+    user.bunker.vipInvites += reward.invites;
+    user.bunker.starCores += reward.starCores;
+    user.bunker.totalStarCoresEarned += reward.starCores;
+    persist();
+    return { claimed: true, level: lv, rewardSummary: reward.summary, engagement: getView(userKey, displayName, now) };
+  }
+
+  function claimAchievement(userKey, achievementId, displayName = "", now = new Date()) {
+    const def = ACHIEVEMENT_CATALOG.find((a) => a.id === achievementId);
+    if (!def) throw httpError("未知成就", "unknown_achievement");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    if (user.bunker.claimedAchievements.includes(def.id)) {
+      return { claimed: false, alreadyClaimed: true, engagement: getView(userKey, displayName, now) };
+    }
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    const item = metrics.achievements.list.find((a) => a.id === def.id);
+    if (!item?.completed) throw httpError("尚未达成该成就目标", "achievement_locked");
+    user.bunker.claimedAchievements.push(def.id);
+    addPoints(user, def.points);
+    user.bunker.gacha.tickets += def.tickets;
+    user.bunker.starCores += def.starCores;
+    user.bunker.totalStarCoresEarned += def.starCores;
+    addSeasonXp(user, 45);
+    persist();
+    return {
+      claimed: true,
+      achievementId: def.id,
+      rewardSummary: `${def.points} 积分${def.tickets ? ` + ${def.tickets} 扭蛋币` : ""}${def.starCores ? ` + ${def.starCores} 星核` : ""} + 永久产速 +2%`,
+      engagement: getView(userKey, displayName, now),
+    };
+  }
+
+  function ascendBunker(userKey, displayName = "", now = new Date()) {
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    if (!metrics.prestige.canAscend) {
+      throw httpError(`需繁荣度达 ${metrics.prestige.reqProsperity} 或开挖至 B${metrics.prestige.reqUnderground} 才可飞升`, "ascend_locked");
+    }
+    const gainCores = metrics.prestige.ascendRewardCores;
+    user.bunker.era += 1;
+    user.bunker.starCores += gainCores;
+    user.bunker.totalStarCoresEarned += gainCores;
+
+    // Reset only floor levels back to fast-start B1/B2 while preserving ALL crew, chips, tech, vips, achievements, medals & relics!
+    for (const f of BUNKER_FLOORS) {
+      const startOpen = f.id === "surface" || f.id === "b1" || f.id === "b2";
+      const prevChips = user.bunker.floors[f.id]?.chips || [];
+      user.bunker.floors[f.id] = {
+        unlocked: startOpen,
+        level: startOpen ? 1 : 0,
+        chips: startOpen ? prevChips.slice(0, 1) : [],
+      };
+    }
+    // Reassign crew on locked floors to empty pool
+    for (const rec of Object.values(user.bunker.crew)) {
+      if (rec.assignedFloor && !user.bunker.floors[rec.assignedFloor]?.unlocked) {
+        rec.assignedFloor = "";
+      }
+    }
+    const starterPoints = 120 + (user.bunker.relics.relic_drill || 0) * 120;
+    user.gamePoints = starterPoints;
+    user.bunker.lastCollectAt = now.getTime();
+    addSeasonXp(user, 200);
+    persist();
+    return {
+      ascended: true,
+      newEra: user.bunker.era,
+      gainCores,
+      starterPoints,
+      engagement: getView(userKey, displayName, now),
+    };
+  }
+
+  function upgradeRelic(userKey, relicId, displayName = "", now = new Date()) {
+    const def = RELIC_CATALOG.find((r) => r.id === relicId);
+    if (!def) throw httpError("未知星核圣物", "unknown_relic");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const cur = user.bunker.relics[def.id] || 0;
+    if (cur >= def.maxLevel) throw httpError(`${def.name} 已升至满级`, "relic_max_level");
+    const cost = relicNextCost(def, cur);
+    if (user.bunker.starCores < cost) throw httpError(`星核不足，强化需 ${cost} 枚星核`, "insufficient_star_cores");
+    user.bunker.starCores -= cost;
+    user.bunker.relics[def.id] = cur + 1;
+    addSeasonXp(user, 40);
+    persist();
+    return { upgraded: true, relicId: def.id, newLevel: cur + 1, cost, engagement: getView(userKey, displayName, now) };
+  }
+
+  function recruitCrew(userKey, crewId, displayName = "", now = new Date()) {
+    const def = CREW_CATALOG.find((c) => c.id === crewId);
+    if (!def) throw httpError("未知小马角色", "unknown_crew");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    if (user.bunker.crew[def.id]) throw httpError(`${def.name} 已在编队中`, "already_owned");
+    if (user.gamePoints < def.recruitCost) throw httpError(`积分不足，招募需 ${def.recruitCost} 积分`, "insufficient_points");
+    user.gamePoints -= def.recruitCost;
+    user.bunker.crew[def.id] = { stars: 1, shards: 0, assignedFloor: "" };
+    addSeasonXp(user, 40);
+    persist();
+    return { recruited: true, crewId: def.id, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function assignCrew(userKey, crewId, floorId, displayName = "", now = new Date()) {
+    const def = CREW_CATALOG.find((c) => c.id === crewId);
+    if (!def) throw httpError("未知小马角色", "unknown_crew");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const rec = user.bunker.crew[def.id];
+    if (!rec) throw httpError("尚未招募该小马", "crew_not_owned");
+    if (!floorId) {
+      rec.assignedFloor = "";
+      persist();
+      return { assigned: true, crewId: def.id, floorId: "", engagement: getView(userKey, displayName, now) };
+    }
+    const fdef = BUNKER_FLOORS.find((f) => f.id === floorId && f.id !== "surface");
+    const fState = fdef ? user.bunker.floors[fdef.id] : null;
+    if (!fdef || !fState?.unlocked) throw httpError("目标楼层未解锁", "floor_locked");
+    const maxSlots = slotsForLevel(fState.level);
+    const currentOnFloor = Object.entries(user.bunker.crew).filter(([cid, r]) => cid !== def.id && r.assignedFloor === fdef.id);
+    if (currentOnFloor.length >= maxSlots) {
+      currentOnFloor[0][1].assignedFloor = "";
+    }
+    rec.assignedFloor = fdef.id;
+    persist();
+    return { assigned: true, crewId: def.id, floorId: fdef.id, engagement: getView(userKey, displayName, now) };
+  }
+
+  function starUpCrew(userKey, crewId, displayName = "", now = new Date()) {
+    const def = CREW_CATALOG.find((c) => c.id === crewId);
+    if (!def) throw httpError("未知小马角色", "unknown_crew");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const rec = user.bunker.crew[def.id];
+    if (!rec) throw httpError("尚未拥有该小马", "crew_not_owned");
+    if (rec.stars >= 5) throw httpError(`${def.name} 已达满星 ★5`, "crew_max_star");
+    const need = STAR_SHARDS[rec.stars];
+    if ((rec.shards || 0) < need) throw httpError(`碎片不足，升星需 ${need} 片`, "insufficient_shards");
+    rec.shards -= need;
+    rec.stars += 1;
+    addSeasonXp(user, 55);
+    persist();
+    return { starred: true, newStars: rec.stars, engagement: getView(userKey, displayName, now) };
+  }
+
+  function equipChip(userKey, floorId, slotIndex, chipId, displayName = "", now = new Date()) {
+    const fdef = BUNKER_FLOORS.find((f) => f.id === floorId && f.id !== "surface");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const fState = fdef ? user.bunker.floors[fdef.id] : null;
+    if (!fdef || !fState?.unlocked) throw httpError("目标楼层未解锁", "floor_locked");
+    const maxSlots = slotsForLevel(fState.level);
+    const idx = Math.max(0, Math.min(maxSlots - 1, Math.trunc(Number(slotIndex) || 0)));
+    fState.chips = Array.isArray(fState.chips) ? [...fState.chips] : [];
+    while (fState.chips.length <= idx) fState.chips.push("");
+
+    if (!chipId) {
+      fState.chips[idx] = "";
+      fState.chips = fState.chips.filter(Boolean);
+      persist();
+      return { equipped: true, chipId: "", engagement: getView(userKey, displayName, now) };
+    }
+    const cdef = CHIP_CATALOG.find((c) => c.id === chipId);
+    const owned = user.bunker.chips[chipId];
+    if (!cdef || !owned || owned.count <= 0) throw httpError("尚未拥有该芯片", "chip_not_owned");
+    fState.chips = fState.chips.map((c, i) => (i !== idx && c === chipId ? "" : c));
+    fState.chips[idx] = chipId;
+    fState.chips = fState.chips.filter(Boolean).slice(0, maxSlots);
+    persist();
+    return { equipped: true, floorId: fdef.id, chipId, engagement: getView(userKey, displayName, now) };
+  }
+
+  function upgradeChip(userKey, chipId, displayName = "", now = new Date()) {
+    const cdef = CHIP_CATALOG.find((c) => c.id === chipId);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const rec = user.bunker.chips[chipId];
+    if (!cdef || !rec || rec.count <= 0) throw httpError("尚未拥有该芯片", "chip_not_owned");
+    if (rec.level >= 5) throw httpError(`${cdef.name} 已达满级 Lv.5`, "chip_max_level");
+    const costs = [0, 35, 75, 140, 260];
+    const cost = costs[rec.level];
+    if (user.gamePoints < cost) throw httpError(`积分不足，强化需 ${cost} 积分`, "insufficient_points");
+    user.gamePoints -= cost;
+    rec.level += 1;
+    addSeasonXp(user, 35);
+    persist();
+    return { upgraded: true, chipId, newLevel: rec.level, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function rollGacha(userKey, rawCount = 1, displayName = "", now = new Date()) {
+    const count = Number(rawCount) === 10 ? 10 : 1;
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    const luck = Number(metrics._bonuses.techGachaLuck || 0);
+    const g = user.bunker.gacha;
+    let spentPoints = 0;
+    let spentTickets = 0;
+
+    if (count === 1 && g.tickets >= 1) {
+      g.tickets -= 1;
+      spentTickets = 1;
+    } else if (count === 10 && g.tickets >= 10) {
+      g.tickets -= 10;
+      spentTickets = 10;
+    } else {
+      const cost = count === 10 ? GACHA_TEN_COST : GACHA_SINGLE_COST;
+      if (user.gamePoints < cost) throw httpError(`积分不足，${count === 10 ? "十连" : "单抽"}需 ${cost} 积分`, "insufficient_points");
+      user.gamePoints -= cost;
+      spentPoints = cost;
+    }
+
+    const rewards = [];
+    for (let i = 0; i < count; i += 1) {
+      g.totalRolls += 1;
+      g.pitySr += 1;
+      g.pitySsr += 1;
+
+      const roll = Math.random();
+      let rarity = "R";
+      if (g.pitySsr >= 30 || roll < 0.08 + luck * 0.4) {
+        rarity = "SSR";
+        g.pitySsr = 0;
+        g.pitySr = 0;
+      } else if (g.pitySr >= 10 || roll < 0.34 + luck) {
+        rarity = "SR";
+        g.pitySr = 0;
+      }
+
+      const categoryRoll = Math.random();
+      if (categoryRoll < 0.44) {
+        const pool = CREW_CATALOG.filter((c) => c.rarity === rarity);
+        const pick = pool[Math.floor(Math.random() * pool.length)] || CREW_CATALOG[0];
+        if (!user.bunker.crew[pick.id]) {
+          user.bunker.crew[pick.id] = { stars: 1, shards: 0, assignedFloor: "" };
+          rewards.push({ kind: "crew", id: pick.id, name: pick.name, rarity: pick.rarity, detail: `新入队 ${pick.role}`, isNew: true });
+        } else {
+          const addShards = rarity === "SSR" ? 3 : rarity === "SR" ? 2 : 1;
+          user.bunker.crew[pick.id].shards = (user.bunker.crew[pick.id].shards || 0) + addShards;
+          rewards.push({ kind: "shard", id: pick.id, name: `${pick.name} 碎片`, rarity: pick.rarity, detail: `+${addShards} 升星碎片` });
+        }
+      } else if (categoryRoll < 0.84) {
+        const pool = CHIP_CATALOG.filter((c) => c.rarity === rarity);
+        const pick = pool[Math.floor(Math.random() * pool.length)] || CHIP_CATALOG[0];
+        const isNew = !user.bunker.chips[pick.id];
+        if (isNew) user.bunker.chips[pick.id] = { count: 1, level: 1 };
+        else user.bunker.chips[pick.id].count += 1;
+        rewards.push({ kind: "chip", id: pick.id, name: pick.name, rarity: pick.rarity, detail: pick.effectLabel, isNew });
+      } else {
+        user.bunker.vipInvites += 1;
+        const pts = rarity === "SSR" ? 32 : rarity === "SR" ? 18 : 10;
+        addPoints(user, pts);
+        rewards.push({ kind: "invite", id: "vip_invite", name: "AI 天团邀请函", rarity, detail: `+1 邀请函与 +${pts} 积分` });
+      }
+    }
+
+    addSeasonXp(user, count * 20);
+    persist();
+    return { count, spentPoints, spentTickets, rewards, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function greetAiVip(userKey, vipId, useInvite = false, displayName = "", now = new Date()) {
+    const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
+    if (!def) throw httpError("未知 AI 天团访客", "unknown_vip");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    if (useInvite) {
+      if (user.bunker.vipInvites < 1) throw httpError("VIP 邀请函不足", "no_invites");
+      user.bunker.vipInvites -= 1;
+    }
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    const mult = 1 + Number(metrics._bonuses.vipBonusPct || 0) / 100;
+    const pts = Math.round(def.rewardPoints * mult);
+    addPoints(user, pts);
+    addSeasonXp(user, 45);
+    user.bunker.vipsMet[def.id] = Number(user.bunker.vipsMet[def.id] || 0) + 1;
+    user.bunker.stats.vipsTotal += 1;
+
+    let extra = "";
+    if (def.tickets) {
+      user.bunker.gacha.tickets += def.tickets;
+      extra = `扭蛋币 +${def.tickets}`;
+    } else if (def.invites) {
+      user.bunker.vipInvites += def.invites;
+      extra = `VIP 邀请函 +${def.invites}`;
+    } else if (def.grantChip) {
+      const pool = CHIP_CATALOG.filter((c) => c.rarity === "R" || c.rarity === "SR");
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (!user.bunker.chips[pick.id]) user.bunker.chips[pick.id] = { count: 1, level: 1 };
+      else user.bunker.chips[pick.id].count += 1;
+      extra = `获赠芯片「${pick.name}」`;
+    } else if (def.buffPct) {
+      const buffedPct = Math.round(def.buffPct * (1 + (user.bunker.relics.relic_troupe || 0) * 0.1));
+      user.bunker.activeVipBuffPct = buffedPct;
+      user.bunker.activeVipBuffUntil = now.getTime() + 10 * 60 * 1000;
+      extra = `全堡产速 +${buffedPct}%（10 分钟）`;
+    }
+    persist();
+    return { vipId: def.id, name: def.name, awardedPoints: pts, extra, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function claimStationMilestone(userKey, tierId, stationTokens = 0, displayName = "", now = new Date()) {
+    const def = STATION_MILESTONES.find((m) => m.id === tierId);
+    if (!def) throw httpError("未知里程碑", "unknown_milestone");
+    const weekKey = shanghaiWeekKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const list = Array.isArray(user.bunker.claimedMilestones[weekKey]) ? user.bunker.claimedMilestones[weekKey] : [];
+    if (list.includes(def.id)) return { claimed: false, alreadyClaimed: true, engagement: getView(userKey, displayName, now) };
+    if (Number(stationTokens || 0) < def.targetTokens) throw httpError("全站本周 Token 尚未达到该里程碑", "milestone_not_reached");
+    list.push(def.id);
+    user.bunker.claimedMilestones[weekKey] = list;
+    addPoints(user, def.points);
+    user.bunker.gacha.tickets += def.tickets;
+    user.bunker.vipInvites += def.invites;
+    addSeasonXp(user, 60);
+    persist();
+    return { claimed: true, tierId: def.id, rewardSummary: def.rewardSummary, engagement: getView(userKey, displayName, now) };
+  }
+
+  function giveKudos(userKey, targetUserId, displayName = "", now = new Date()) {
+    const day = shanghaiDayKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    const target = String(targetUserId ?? "").trim();
+    if (!target || target === String(userKey)) throw httpError("不能给自己送咖啡哦", "invalid_target");
+    let awardedPoints = 0;
+    const alreadyDone = Boolean(daily.kudos_give);
+    if (!alreadyDone) {
+      daily.kudos_give = true;
+      daily.kudosTarget = target;
+      awardedPoints = 5;
+      addPoints(user, awardedPoints);
+      addSeasonXp(user, 25);
+      state.stationKudos[target] = (state.stationKudos[target] || 0) + 1;
+      persist();
+    }
+    return { awardedPoints, alreadyDone, targetUserId: target, targetTotalKudos: state.stationKudos[target] || 0, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function submitPractice(userKey, score, displayName = "", now = new Date()) {
+    const pts = Math.max(0, Math.min(99999, Math.trunc(Number(score) || 0)));
+    const day = shanghaiDayKey(now);
+    const weekKey = shanghaiWeekKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    const isNewRecord = pts > user.allTimeBest;
+    if (isNewRecord) user.allTimeBest = pts;
+    if (user.weekKey !== weekKey) {
+      user.weekKey = weekKey;
+      user.weekBest = pts;
+    } else if (pts > user.weekBest) {
+      user.weekBest = pts;
+    }
+    let awardedPoints = 0;
+    const unlockedItems = [];
+    if (pts >= PRACTICE_PASS_SCORE && !daily.practice_clear) {
+      daily.practice_clear = true;
+      awardedPoints = 15;
+      addPoints(user, awardedPoints);
+      addSeasonXp(user, 35);
+      if (!user.unlockedDecor.includes("gold_trophy")) {
+        user.unlockedDecor.push("gold_trophy");
+        unlockedItems.push("gold_trophy");
+      }
+    }
+    persist();
+    return { score: pts, isNewRecord, awardedPoints, unlockedItems, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function claimBossEgg(userKey, hits, displayName = "", now = new Date()) {
+    const day = shanghaiDayKey(now);
+    const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    let awardedPoints = 0;
+    const alreadyDone = Boolean(daily.boss_poke);
+    if (!alreadyDone && Number(hits) >= BOSS_POKE_THRESHOLD) {
+      daily.boss_poke = true;
+      awardedPoints = 5;
+      addPoints(user, awardedPoints);
+      addSeasonXp(user, 25);
+      persist();
+    }
+    return { awardedPoints, alreadyDone, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  function unlockOrEquipDecor(userKey, itemId, action = "unlock", displayName = "", now = new Date()) {
+    const item = DECOR_CATALOG.find((d) => d.id === itemId);
+    if (!item) throw httpError("未知工位装扮", "unknown_item");
+    const user = ensureUser(userKey, displayName, now.getTime());
+    if (action === "equip") {
+      if (!user.unlockedDecor.includes(item.id)) throw httpError("请先解锁该装扮", "item_locked");
+      user.equippedDecor[item.slot] = user.equippedDecor[item.slot] === item.id ? "" : item.id;
+      persist();
+      return { action: "equip", itemId: item.id, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+    }
+    if (!user.unlockedDecor.includes(item.id)) {
+      if (user.gamePoints < item.cost) throw httpError("积分不足", "insufficient_points");
+      user.gamePoints -= item.cost;
+      user.unlockedDecor.push(item.id);
+    }
+    user.equippedDecor[item.slot] = item.id;
+    persist();
+    return { action: "unlock", itemId: item.id, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+  }
+
+  return {
+    getView,
+    checkin,
+    unlockFloor,
+    upgradeFloor,
+    upgradeTech,
+    collectIdleYield,
+    handleBunkerEvent,
+    startExpedition,
+    claimExpedition,
+    claimSeasonReward,
+    claimAchievement,
+    ascendBunker,
+    upgradeRelic,
+    recruitCrew,
+    assignCrew,
+    starUpCrew,
+    equipChip,
+    upgradeChip,
+    rollGacha,
+    greetAiVip,
+    claimStationMilestone,
+    giveKudos,
+    submitPractice,
+    claimBossEgg,
+    unlockOrEquipDecor,
+  };
+}

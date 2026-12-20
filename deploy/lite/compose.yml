@@ -18,4 +18,10 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 8788
+      GAME_DATA_DIR: /data
+    volumes:
+      - haolema-data:/data
     restart: unless-stopped
+
+volumes:
+  haolema-data:

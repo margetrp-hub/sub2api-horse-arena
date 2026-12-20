@@ -1,0 +1,1439 @@
+import { dailyTitle } from "../data/dailyTitles";
+import {
+  ACHIEVEMENT_DEFS,
+  AI_SQUAD_CATALOG,
+  CHIP_CATALOG,
+  CREW_CATALOG,
+  ERA_TITLES,
+  EXPEDITION_DEFS,
+  FLOOR_CATALOG,
+  RELIC_CATALOG,
+  SEASON_MAX_LEVEL,
+  SEASON_XP_PER_LEVEL,
+  STATION_MILESTONE_DEFS,
+  TECH_CATALOG,
+  floorMaxLevelForEra,
+  floorMilestoneMultiplier,
+  floorUpgradeCostForLevel,
+  nextFloorMilestone,
+  seasonRewardForLevel,
+} from "./catalog";
+import type {
+  BunkerAppData,
+  BunkerEventKind,
+  BunkerFloorState,
+  BunkerPlayer,
+  BunkerRankingSnapshot,
+  FloorId,
+  GachaRewardItem,
+  GatewayCapabilities,
+  GatewayMode,
+  Rarity,
+  RankingPeriod,
+  UndergroundFloorId,
+} from "./types";
+
+type RuntimeConf = {
+  apiBase?: string;
+  rankingPath?: string;
+  pollMs?: number;
+  source?: string;
+};
+
+const EVENT_REWARDS: Record<BunkerEventKind, { points: number; label: string }> = {
+  steam_vent: { points: 3, label: "液冷铜管泄压散热" },
+  feed_coffee: { points: 2, label: "投喂冰红茶提神" },
+  mine_crystal: { points: 5, label: "深层采集高能算力晶石" },
+  pet_cat: { points: 2, label: "B3 撸沙发招财橘猫" },
+};
+
+const DEMO_USERS = [
+  { userId: 101, name: "马力全开", tokens: 8_884_200, requests: 4120 },
+  { userId: 102, name: "深地掘进王", tokens: 5_541_800, requests: 2890 },
+  { userId: 103, name: "液冷老工程师", tokens: 3_926_000, requests: 1940 },
+  { userId: 104, name: "不睡觉的马", tokens: 2_684_000, requests: 1520 },
+  { userId: 105, name: "算力矿主", tokens: 1_842_000, requests: 980 },
+  { userId: 106, name: "我的地堡", tokens: 2_496_500, requests: 1140, self: true },
+  { userId: 107, name: "冰红茶续命", tokens: 842_100, requests: 530 },
+  { userId: 108, name: "街角打工马", tokens: 615_000, requests: 410 },
+  { userId: 109, name: "扭蛋欧皇", tokens: 438_900, requests: 295 },
+  { userId: 110, name: "佛系养马人", tokens: 294_000, requests: 190 },
+];
+
+const STAR_SHARDS = [0, 2, 4, 6, 10];
+const CHIP_UPGRADE_COSTS = [0, 35, 75, 140, 260];
+const LOCAL_KEY = "oh_haolema_bunker_v3";
+const GUEST_KEY = "oh_haolema_guest_id";
+
+interface LocalExpedition {
+  id: string;
+  missionId: string;
+  crewId: string;
+  startedAt: number;
+  endsAt: number;
+}
+
+interface LocalBunkerSave {
+  day: string;
+  weekKey: string;
+  points: number;
+  checkin: boolean;
+  bossPoke: boolean;
+  kudosGive: boolean;
+  eventsHandled: number;
+  upgradesToday: number;
+  stationKudos: Record<string, number>;
+  floors: Record<string, { unlocked: boolean; level: number; chips: string[] }>;
+  crew: Record<string, { stars: number; shards: number; assignedFloor: UndergroundFloorId | "" }>;
+  chips: Record<string, { count: number; level: number }>;
+  tech: Record<string, number>;
+  vipsMet: Record<string, number>;
+  gacha: { tickets: number; totalRolls: number; pitySr: number; pitySsr: number };
+  vipInvites: number;
+  activeVipBuffUntil: number;
+  activeVipBuffPct: number;
+  claimedMilestones: Record<string, string[]>;
+  lastCollectAt: number;
+  era: number;
+  starCores: number;
+  totalStarCoresEarned: number;
+  relics: Record<string, number>;
+  expeditions: LocalExpedition[];
+  streak: { current: number; best: number; totalCheckins: number; lastDay: string; monthlyMedals: number };
+  season: { monthKey: string; xp: number; claimedLevels: number[]; completedSeasons: number };
+  stats: { lifetimePoints: number; totalUpgrades: number; expeditionsDone: number; eventsTotal: number; vipsTotal: number };
+  claimedAchievements: string[];
+}
+
+function shanghaiDayKey(nowMs = Date.now()): string {
+  return new Date(nowMs + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function shanghaiMonthKey(nowMs = Date.now()): string {
+  return shanghaiDayKey(nowMs).slice(0, 7);
+}
+
+function shanghaiPrevDayKey(nowMs = Date.now()): string {
+  return shanghaiDayKey(nowMs - 86400 * 1000);
+}
+
+function shanghaiWeekKey(nowMs = Date.now()): string {
+  const shifted = new Date(nowMs + 8 * 3600 * 1000);
+  const d = new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+function slotsForLevel(level: number): number {
+  if (level >= 7) return 3;
+  if (level >= 3) return 2;
+  return 1;
+}
+
+function chipScale(level: number): number {
+  return 1 + (Math.max(1, Math.min(5, level)) - 1) * 0.3;
+}
+
+function techNextCost(baseCost: number, costMult: number, level: number, maxLevel: number): number | null {
+  if (level >= maxLevel) return null;
+  return Math.round(baseCost * Math.pow(costMult, level));
+}
+
+function relicNextCost(baseCost: number, costStep: number, level: number, maxLevel: number): number | null {
+  if (level >= maxLevel) return null;
+  return baseCost + level * costStep;
+}
+
+function getGuestId(): string {
+  try {
+    const cur = window.localStorage.getItem(GUEST_KEY);
+    if (cur && /^[a-zA-Z0-9_-]{6,36}$/.test(cur)) return cur;
+    const next = `bnk_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+    window.localStorage.setItem(GUEST_KEY, next);
+    return next;
+  } catch {
+    return "bnk_guest01";
+  }
+}
+
+function makeDefaultLocal(): LocalBunkerSave {
+  const floors: LocalBunkerSave["floors"] = {};
+  for (const f of FLOOR_CATALOG) {
+    const open = f.id === "surface" || f.id === "b1" || f.id === "b2";
+    floors[f.id] = { unlocked: open, level: open ? 1 : 0, chips: f.id === "b2" ? ["copper_turbo"] : [] };
+  }
+  return {
+    day: shanghaiDayKey(),
+    weekKey: shanghaiWeekKey(),
+    points: 95,
+    checkin: false,
+    bossPoke: false,
+    kudosGive: false,
+    eventsHandled: 0,
+    upgradesToday: 0,
+    stationKudos: { "101": 24, "102": 16, "106": 11 },
+    floors,
+    crew: {
+      wrench_qiang: { stars: 1, shards: 0, assignedFloor: "b2" },
+      tea_ju: { stars: 1, shards: 0, assignedFloor: "b1" },
+    },
+    chips: { copper_turbo: { count: 1, level: 1 } },
+    tech: {},
+    vipsMet: {},
+    gacha: { tickets: 2, totalRolls: 0, pitySr: 0, pitySsr: 0 },
+    vipInvites: 2,
+    activeVipBuffUntil: 0,
+    activeVipBuffPct: 0,
+    claimedMilestones: {},
+    lastCollectAt: Date.now() - 2 * 3600 * 1000,
+    era: 1,
+    starCores: 0,
+    totalStarCoresEarned: 0,
+    relics: {},
+    expeditions: [],
+    streak: { current: 0, best: 0, totalCheckins: 0, lastDay: "", monthlyMedals: 0 },
+    season: { monthKey: shanghaiMonthKey(), xp: 0, claimedLevels: [], completedSeasons: 0 },
+    stats: { lifetimePoints: 95, totalUpgrades: 0, expeditionsDone: 0, eventsTotal: 0, vipsTotal: 0 },
+    claimedAchievements: [],
+  };
+}
+
+function loadLocal(): LocalBunkerSave {
+  const defaults = makeDefaultLocal();
+  try {
+    const raw = window.localStorage.getItem(LOCAL_KEY) || window.localStorage.getItem("oh_haolema_bunker_v2");
+    if (!raw) return defaults;
+    const p = JSON.parse(raw) as Partial<LocalBunkerSave>;
+    const today = shanghaiDayKey();
+    const curMonth = shanghaiMonthKey();
+    const same = p.day === today;
+    const era = Math.max(1, Math.trunc(Number(p.era || 1)));
+    const floors = { ...defaults.floors };
+    for (const f of FLOOR_CATALOG) {
+      if (p.floors?.[f.id]) {
+        const cap = floorMaxLevelForEra(f.maxLevel, era);
+        floors[f.id] = {
+          unlocked: Boolean(p.floors[f.id].unlocked),
+          level: p.floors[f.id].unlocked ? Math.max(1, Math.min(cap, Number(p.floors[f.id].level) || 1)) : 0,
+          chips: Array.isArray(p.floors[f.id].chips) ? p.floors[f.id].chips.slice(0, 3) : [],
+        };
+      }
+    }
+    const rawSeason = p.season ?? defaults.season;
+    const sameMonth = rawSeason.monthKey === curMonth;
+    return {
+      ...defaults,
+      ...p,
+      day: today,
+      weekKey: shanghaiWeekKey(),
+      era,
+      checkin: same ? Boolean(p.checkin) : false,
+      bossPoke: same ? Boolean(p.bossPoke) : false,
+      kudosGive: same ? Boolean(p.kudosGive) : false,
+      eventsHandled: same ? Number(p.eventsHandled || 0) : 0,
+      upgradesToday: same ? Number(p.upgradesToday || 0) : 0,
+      floors,
+      crew: p.crew ?? defaults.crew,
+      chips: p.chips ?? defaults.chips,
+      tech: p.tech ?? {},
+      relics: p.relics ?? {},
+      expeditions: Array.isArray(p.expeditions) ? p.expeditions.slice(0, 4) : [],
+      vipsMet: p.vipsMet ?? {},
+      gacha: { ...defaults.gacha, ...(p.gacha ?? {}) },
+      claimedMilestones: p.claimedMilestones ?? {},
+      stationKudos: { ...defaults.stationKudos, ...(p.stationKudos ?? {}) },
+      streak: { ...defaults.streak, ...(p.streak ?? {}) },
+      season: {
+        monthKey: curMonth,
+        xp: sameMonth ? Number(rawSeason.xp || 0) : 0,
+        claimedLevels: sameMonth && Array.isArray(rawSeason.claimedLevels) ? rawSeason.claimedLevels : [],
+        completedSeasons:
+          Number(rawSeason.completedSeasons || 0) +
+          (!sameMonth && Number(rawSeason.xp || 0) >= SEASON_MAX_LEVEL * SEASON_XP_PER_LEVEL ? 1 : 0),
+      },
+      stats: { ...defaults.stats, ...(p.stats ?? {}) },
+      claimedAchievements: Array.isArray(p.claimedAchievements) ? p.claimedAchievements : [],
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveLocal(data: LocalBunkerSave): void {
+  try {
+    window.localStorage.setItem(LOCAL_KEY, JSON.stringify(data));
+  } catch {
+    // ignore quota
+  }
+}
+
+function readRuntime(): { apiBase: string; forceDemo: boolean; token: string } {
+  const url = new URL(window.location.href);
+  const rt = ((window as unknown as { OH_HAOLEMA_RUNTIME?: RuntimeConf }).OH_HAOLEMA_RUNTIME ?? {}) as RuntimeConf;
+  const apiBase = String(url.searchParams.get("api") ?? rt.apiBase ?? "").trim().replace(/\/+$/, "");
+  const forceDemo = url.searchParams.get("demo") === "1";
+  const token = String(url.searchParams.get("token") ?? window.localStorage.getItem("auth_token") ?? "").trim();
+  return { apiBase, forceDemo, token };
+}
+
+export class BunkerGatewayClient {
+  private readonly guestId = getGuestId();
+  private local = loadLocal();
+  private capabilities: GatewayCapabilities = {
+    contractVersion: "v1",
+    mode: "demo",
+    live: false,
+    apiBase: "",
+    features: { ranking: false, currentUser: false, points: false, engagement: true, bunker: true, lottery: false },
+  };
+  private supportsServerBunker = false;
+  private useUnifiedPrefix = true;
+
+  getCapabilities(): GatewayCapabilities {
+    return this.capabilities;
+  }
+
+  private headers(json = false): HeadersInit {
+    const rt = readRuntime();
+    const h: Record<string, string> = { Accept: "application/json", "X-Game-Guest": this.guestId };
+    if (json) h["Content-Type"] = "application/json";
+    if (rt.token) h.Authorization = /^Bearer\s+/i.test(rt.token) ? rt.token : `Bearer ${rt.token}`;
+    return h;
+  }
+
+  private url(path: string): string {
+    return `${readRuntime().apiBase}${path}`;
+  }
+
+  private addLocalPoints(delta: number): void {
+    const add = Math.max(0, Math.round(delta));
+    if (add <= 0) return;
+    this.local.points += add;
+    this.local.stats.lifetimePoints += add;
+  }
+
+  private addLocalSeasonXp(xp: number): void {
+    const add = Math.max(0, Math.round(xp));
+    if (add <= 0) return;
+    this.local.season.xp = Math.min(SEASON_MAX_LEVEL * SEASON_XP_PER_LEVEL, this.local.season.xp + add);
+  }
+
+  async discover(): Promise<GatewayCapabilities> {
+    const rt = readRuntime();
+    if (rt.forceDemo) {
+      this.supportsServerBunker = false;
+      this.capabilities = { contractVersion: "v1", mode: "demo", live: false, apiBase: rt.apiBase, features: { ranking: false, currentUser: false, points: false, engagement: true, bunker: true, lottery: false } };
+      return this.capabilities;
+    }
+
+    try {
+      const res = await fetch(this.url("/api/v1/game/capabilities"), { credentials: "include", headers: this.headers(), signal: AbortSignal.timeout(2000) });
+      if (res.ok) {
+        const body = await res.json();
+        const d = body?.data;
+        if (d) {
+          this.useUnifiedPrefix = true;
+          this.supportsServerBunker = Boolean(d.features?.bunker);
+          const mode: GatewayMode = d.configured ? (d.source === "sub2api" ? "sub2api" : "newapi") : "demo";
+          this.capabilities = {
+            contractVersion: String(d.contractVersion || "v1"),
+            mode,
+            live: Boolean(d.configured),
+            apiBase: rt.apiBase,
+            features: { ranking: Boolean(d.features?.ranking), currentUser: Boolean(d.features?.currentUser), points: Boolean(d.features?.points), engagement: true, bunker: true, lottery: Boolean(d.features?.lottery) },
+          };
+          return this.capabilities;
+        }
+      }
+    } catch {
+      // probe embedded
+    }
+
+    try {
+      const res = await fetch(this.url("/api/v1/game/ranking?period=week&limit=10"), { credentials: "include", headers: this.headers(), signal: AbortSignal.timeout(2000) });
+      if (res.ok) {
+        const body = await res.json();
+        if (body?.success && body?.data) {
+          this.useUnifiedPrefix = true;
+          this.supportsServerBunker = false;
+          this.capabilities = { contractVersion: "v1", mode: "sub2api-embedded", live: true, apiBase: rt.apiBase, features: { ranking: true, currentUser: true, points: true, engagement: true, bunker: true, lottery: true } };
+          return this.capabilities;
+        }
+      }
+    } catch {
+      // demo fallback
+    }
+
+    this.supportsServerBunker = false;
+    this.capabilities = { contractVersion: "v1", mode: "demo", live: false, apiBase: rt.apiBase, features: { ranking: false, currentUser: false, points: false, engagement: true, bunker: true, lottery: false } };
+    return this.capabilities;
+  }
+
+  async fetchRanking(period: RankingPeriod): Promise<BunkerRankingSnapshot> {
+    if (!this.capabilities.live) return this.demoRanking(period);
+    const ep = this.useUnifiedPrefix ? `/api/v1/game/ranking?period=${encodeURIComponent(period)}&limit=10` : `/api/ranking?period=${encodeURIComponent(period)}&limit=10`;
+    try {
+      const res = await fetch(this.url(ep), { credentials: "include", headers: this.headers(), signal: AbortSignal.timeout(5000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = await res.json();
+      const data = payload?.data ?? {};
+      const currentUid = data.current_user?.user_id;
+      const personalTokens = Math.max(0, Number(data.current_user?.tokens) || 0);
+      const users = Array.isArray(data.users) ? data.users : [];
+      const players: BunkerPlayer[] = users.slice(0, 10).map((row: Record<string, unknown>, idx: number) => {
+        const rank = Math.max(1, Math.trunc(Number(row.rank) || idx + 1));
+        const name = String(row.name || `堡主 #${rank}`);
+        return {
+          rank,
+          userId: (row.user_id as number | string | undefined) ?? idx + 1,
+          name,
+          tokens: Math.max(0, Number(row.tokens) || 0),
+          requests: Math.max(0, Math.trunc(Number(row.requests) || 0)),
+          title: dailyTitle({ rank, userId: row.user_id as string | number | undefined, name, mode: "working" }),
+          self: currentUid !== undefined && String(row.user_id ?? "") === String(currentUid),
+        };
+      });
+      const selfTokens = personalTokens || players.find((p) => p.self)?.tokens || 0;
+      return {
+        period,
+        source: this.capabilities.mode,
+        live: true,
+        totalTokens: Math.max(0, Number(data.total_tokens) || 0),
+        personalTokens: selfTokens,
+        activeUsers: Math.max(0, Math.min(10, Math.round(Number(data.active_top_users) || players.length))),
+        top10ThresholdTokens: Math.max(0, Number(data.top10_threshold_tokens) || 0),
+        generatedAt: String(data.generated_at || new Date().toISOString()),
+        players,
+      };
+    } catch {
+      return this.demoRanking(period);
+    }
+  }
+
+  private demoRanking(period: RankingPeriod): BunkerRankingSnapshot {
+    const scale = period === "today" ? 0.18 : period === "month" ? 3.8 : 1;
+    const players: BunkerPlayer[] = DEMO_USERS.map((u, idx) => ({
+      rank: idx + 1,
+      userId: u.userId,
+      name: u.name,
+      tokens: Math.round(u.tokens * scale),
+      requests: Math.max(1, Math.round(u.requests * scale)),
+      title: dailyTitle({ rank: idx + 1, userId: u.userId, name: u.name, mode: "working" }),
+      self: Boolean(u.self),
+    }));
+    return {
+      period,
+      source: "demo",
+      live: false,
+      totalTokens: players.reduce((s, p) => s + p.tokens, 0),
+      personalTokens: players.find((p) => p.self)?.tokens ?? 2_496_500,
+      activeUsers: players.length,
+      top10ThresholdTokens: players[players.length - 1]?.tokens ?? 0,
+      generatedAt: new Date().toISOString(),
+      players,
+    };
+  }
+
+  private buildLocalAppData(): BunkerAppData {
+    const nowMs = Date.now();
+    const weekKey = this.local.weekKey;
+    const era = this.local.era;
+
+    const tech = TECH_CATALOG.map((def) => {
+      const level = this.local.tech[def.id] || 0;
+      let currentEffect = "未研发";
+      if (level > 0) {
+        if (def.id === "drilling") currentEffect = `建造成本 -${level * 3}%`;
+        else if (def.id === "battery") currentEffect = `离线蓄能 +${(level * 1.5).toFixed(1)}h`;
+        else if (def.id === "compound") currentEffect = `全堡产出 +${level * 8}%`;
+        else if (def.id === "elevator") currentEffect = `岗位共鸣 +${level * 5}%`;
+        else if (def.id === "vip_magnet") currentEffect = `天团奖励 +${level * 10}%`;
+        else if (def.id === "gacha_luck") currentEffect = `高阶掉率 +${(level * 1.2).toFixed(1)}%`;
+      }
+      return { ...def, level, nextCost: techNextCost(def.baseCost, def.costMult, level, def.maxLevel), currentEffect };
+    });
+
+    const relics = RELIC_CATALOG.map((def) => {
+      const level = this.local.relics[def.id] || 0;
+      let currentEffect = "未激活";
+      if (level > 0) {
+        if (def.id === "relic_drill") currentEffect = `飞升初始 +${level * 120} 积分，造价 -${level * 2}%`;
+        else if (def.id === "relic_crit") currentEffect = `2x 暴击概率 ${Math.min(100, level * 5)}%`;
+        else if (def.id === "relic_battery") currentEffect = `离线蓄能 +${(level * 2.4).toFixed(1)}h`;
+        else if (def.id === "relic_expedition") currentEffect = `耗时 -${(level * 2.5).toFixed(1)}%，奖励 +${level * 10}%`;
+        else if (def.id === "relic_troupe") currentEffect = `天团收益 +${level * 12}%`;
+        else if (def.id === "relic_singularity") currentEffect = `全堡永久产速 +${level * 18}%`;
+      }
+      return { ...def, level, nextCost: relicNextCost(def.baseCost, def.costStep, level, def.maxLevel), currentEffect };
+    });
+
+    const relicDrillLv = this.local.relics.relic_drill || 0;
+    const relicCritLv = this.local.relics.relic_crit || 0;
+    const relicBatteryLv = this.local.relics.relic_battery || 0;
+    const relicExpLv = this.local.relics.relic_expedition || 0;
+    const relicSingularityLv = this.local.relics.relic_singularity || 0;
+
+    const drillingDiscount = Math.min(0.6, (this.local.tech.drilling || 0) * 0.03 + relicDrillLv * 0.02);
+    const techOfflineHours = (this.local.tech.battery || 0) * 1.5 + relicBatteryLv * 2.4;
+    const techCompoundPct = (this.local.tech.compound || 0) * 8;
+    const techResonancePct = (this.local.tech.elevator || 0) * 5;
+    const critChancePct = Math.min(100, relicCritLv * 5);
+
+    const equippedMap = new Map<string, Array<{ floorId: UndergroundFloorId; slotIndex: number }>>();
+    let globalChipPct = 0;
+    let offlineHoursBonus = 0;
+    let overclockChipBonus = 0;
+    let globalCrewResonanceBonus = techResonancePct;
+
+    for (const f of FLOOR_CATALOG) {
+      if (f.id === "surface") continue;
+      const fs = this.local.floors[f.id];
+      if (!fs?.unlocked) continue;
+      const active = (fs.chips || []).slice(0, slotsForLevel(fs.level));
+      active.forEach((cid, slotIndex) => {
+        const cdef = CHIP_CATALOG.find((c) => c.id === cid);
+        const rec = this.local.chips[cid];
+        if (!cdef || !rec || rec.count <= 0) return;
+        const sc = chipScale(rec.level);
+        globalChipPct += Math.round(cdef.globalPct * sc);
+        offlineHoursBonus += cdef.offlineHoursBonus;
+        overclockChipBonus += Number((cdef.overclockBonus * sc).toFixed(2));
+        globalCrewResonanceBonus += Math.round(cdef.crewResonancePct * sc);
+        const arr = equippedMap.get(cid) || [];
+        arr.push({ floorId: f.id as UndergroundFloorId, slotIndex });
+        equippedMap.set(cid, arr);
+      });
+    }
+
+    const busyCrew = new Set(this.local.expeditions.map((e) => e.crewId));
+    const crew = CREW_CATALOG.map((def) => {
+      const rec = this.local.crew[def.id];
+      const owned = Boolean(rec);
+      const stars = owned ? Math.max(1, Math.min(5, rec.stars)) : 0;
+      const assignedFloor: UndergroundFloorId | "" = owned && rec.assignedFloor && this.local.floors[rec.assignedFloor]?.unlocked ? rec.assignedFloor : "";
+      const resonating = Boolean(assignedFloor && (assignedFloor === def.specialtyFloor || def.id === "star_admiral"));
+      const starMult = owned ? 1 + (stars - 1) * 0.25 : 0;
+      const resMult = resonating ? 1 + globalCrewResonanceBonus / 100 : 0.55;
+      const powerPct = owned ? Math.round(def.specialtyBonus * starMult * resMult) : def.specialtyBonus;
+      return {
+        ...def,
+        owned,
+        stars,
+        shards: owned ? rec.shards : 0,
+        nextStarShards: owned && stars < 5 ? STAR_SHARDS[stars] : null,
+        assignedFloor,
+        resonating,
+        powerPct,
+        onExpedition: busyCrew.has(def.id),
+      };
+    });
+
+    const chips = CHIP_CATALOG.map((def) => {
+      const rec = this.local.chips[def.id];
+      const owned = Boolean(rec && rec.count > 0);
+      const level = owned ? Math.max(1, Math.min(5, rec.level)) : 1;
+      return {
+        ...def,
+        owned,
+        count: owned ? rec.count : 0,
+        level,
+        maxLevel: 5,
+        upgradeCost: owned && level < 5 ? CHIP_UPGRADE_COSTS[level] : null,
+        equippedOn: equippedMap.get(def.id) || [],
+      };
+    });
+
+    const vips = AI_SQUAD_CATALOG.map((def) => {
+      const metCount = Number(this.local.vipsMet[def.id] || 0);
+      return { ...def, metCount, met: metCount > 0 };
+    });
+
+    const crewCollected = crew.filter((c) => c.owned).length;
+    const chipsCollected = chips.filter((c) => c.owned).length;
+    const vipsMet = vips.filter((v) => v.met).length;
+    const achievementBonusPct = this.local.claimedAchievements.length * 2;
+    const medalBonusPct = this.local.streak.monthlyMedals * 5 + this.local.season.completedSeasons * 8;
+    const starCoreBonusPct = this.local.starCores * 10 + relicSingularityLv * 18;
+    const permanentBonusPct =
+      (crewCollected + chipsCollected + vipsMet) * 3 +
+      (crewCollected === CREW_CATALOG.length ? 20 : 0) +
+      (chipsCollected === CHIP_CATALOG.length ? 20 : 0) +
+      (vipsMet === AI_SQUAD_CATALOG.length ? 25 : 0) +
+      achievementBonusPct +
+      medalBonusPct +
+      starCoreBonusPct;
+    const activeVipBuffPct = this.local.activeVipBuffUntil > nowMs ? this.local.activeVipBuffPct : 0;
+
+    let unlockedCount = 0;
+    let unlockedUnderground = 0;
+    let totalLevel = 0;
+    let baseHourlyYield = 0;
+    let hourlyYield = 0;
+    let deepestCode = "B1";
+
+    const floors: BunkerFloorState[] = FLOOR_CATALOG.map((def) => {
+      const cur = this.local.floors[def.id] ?? { unlocked: false, level: 0, chips: [] };
+      const unlocked = Boolean(cur.unlocked);
+      const maxLevel = floorMaxLevelForEra(def.maxLevel, era);
+      const level = unlocked ? Math.max(1, Math.min(maxLevel, cur.level || 1)) : 0;
+      const crewSlots = def.id === "surface" ? 0 : unlocked ? slotsForLevel(level) : 0;
+      const chipSlots = def.id === "surface" ? 0 : unlocked ? slotsForLevel(level) : 0;
+      const assignedCrew = crew.filter((c) => c.assignedFloor === def.id);
+      const equippedChips = unlocked && def.id !== "surface" ? (cur.chips || []).slice(0, chipSlots) : [];
+      const milestoneMult = unlocked ? floorMilestoneMultiplier(level) : 1;
+      const nextMilestone = unlocked ? nextFloorMilestone(level, maxLevel) : null;
+      let effectiveYield = 0;
+      if (unlocked) {
+        unlockedCount += 1;
+        if (def.id !== "surface") {
+          unlockedUnderground += 1;
+          deepestCode = def.code;
+        }
+        totalLevel += level;
+        const floorBase = Math.round(level * def.yieldPerLevel * milestoneMult);
+        baseHourlyYield += floorBase;
+        const crewPct = assignedCrew.reduce((s, c) => s + c.powerPct, 0);
+        const localChipPct = equippedChips.reduce((s, cid) => {
+          const cdef = CHIP_CATALOG.find((c) => c.id === cid);
+          const rec = this.local.chips[cid];
+          if (!cdef || !rec) return s;
+          return s + Math.round(cdef.floorPct * chipScale(rec.level));
+        }, 0);
+        effectiveYield = Math.max(
+          floorBase,
+          Math.round(floorBase * (1 + (crewPct + localChipPct + globalChipPct + techCompoundPct + permanentBonusPct + activeVipBuffPct) / 100)),
+        );
+        hourlyYield += effectiveYield;
+      }
+      const rawNext = unlocked && level < maxLevel ? floorUpgradeCostForLevel(def, level) : null;
+      const nextUpgradeCost = rawNext !== null ? Math.max(10, Math.round(rawNext * (1 - drillingDiscount))) : null;
+      const discountedUnlockCost = def.unlockCost > 0 ? Math.max(10, Math.round(def.unlockCost * (1 - drillingDiscount))) : 0;
+      return {
+        ...def,
+        maxLevel,
+        unlocked,
+        level,
+        milestoneMult,
+        nextMilestone,
+        discountedUnlockCost,
+        tierName: unlocked ? def.tierNames[Math.min(def.tierNames.length - 1, level - 1)] : "未开挖岩层",
+        nextUpgradeCost,
+        crewSlots,
+        chipSlots,
+        assignedCrewIds: assignedCrew.map((c) => c.id),
+        equippedChipIds: equippedChips,
+        effectiveYield,
+      };
+    });
+
+    const starSum = crew.reduce((s, c) => s + c.stars, 0);
+    const techSum = tech.reduce((s, t) => s + t.level, 0);
+    const prosperity = unlockedCount * 40 + totalLevel * 35 + starSum * 25 + chipsCollected * 20 + vipsMet * 30 + techSum * 20;
+    const offlineCapHours = Math.min(72, Number((8 + offlineHoursBonus + techOfflineHours).toFixed(1)));
+    const elapsedH = Math.max(0, Math.min(offlineCapHours, (nowMs - this.local.lastCollectAt) / 3600000));
+    const pendingCollect = Math.max(0, Math.floor(elapsedH * hourlyYield));
+
+    const reqProsperity = 850 + (era - 1) * 450;
+    const reqUnderground = Math.min(10, 5 + Math.floor((era - 1) / 2));
+    const canAscend = prosperity >= reqProsperity || unlockedUnderground >= reqUnderground;
+    const ascendRewardCores = canAscend ? Math.max(3, Math.floor(prosperity / 180) + unlockedUnderground + era) : 0;
+    const eraTitle = ERA_TITLES[Math.min(ERA_TITLES.length - 1, era - 1)];
+
+    const seasonLevel = Math.min(SEASON_MAX_LEVEL, Math.floor(this.local.season.xp / SEASON_XP_PER_LEVEL));
+    const seasonCurrentLevelXp = seasonLevel >= SEASON_MAX_LEVEL ? SEASON_XP_PER_LEVEL : this.local.season.xp % SEASON_XP_PER_LEVEL;
+    const seasonRewards = Array.from({ length: SEASON_MAX_LEVEL }, (_, i) => {
+      const lv = i + 1;
+      const rw = seasonRewardForLevel(lv);
+      const unlockedLv = seasonLevel >= lv;
+      const claimed = this.local.season.claimedLevels.includes(lv);
+      return { ...rw, unlocked: unlockedLv, claimed, claimable: unlockedLv && !claimed };
+    });
+
+    const metricMap: Record<string, number> = {
+      unlockedUnderground,
+      totalUpgrades: this.local.stats.totalUpgrades,
+      lifetimePoints: this.local.stats.lifetimePoints,
+      crewCollected,
+      expeditionsDone: this.local.stats.expeditionsDone,
+      chipsCollected,
+      vipsMet,
+      totalCheckins: this.local.streak.totalCheckins,
+      era,
+    };
+    const achievementList = ACHIEVEMENT_DEFS.map((a) => {
+      const rawProgress = Math.max(0, metricMap[a.metric] || 0);
+      const completed = rawProgress >= a.target;
+      const claimed = this.local.claimedAchievements.includes(a.id);
+      return { ...a, progress: Math.min(a.target, rawProgress), rawProgress, completed, claimed, claimable: completed && !claimed };
+    });
+
+    const maxExpSlots = relicExpLv >= 4 ? 3 : 2;
+    const expDurMult = Math.max(0.5, 1 - relicExpLv * 0.025);
+    const expRewMult = 1 + relicExpLv * 0.1;
+    const activeExp = this.local.expeditions.map((e) => {
+      const m = EXPEDITION_DEFS.find((x) => x.id === e.missionId) || EXPEDITION_DEFS[0];
+      const c = CREW_CATALOG.find((x) => x.id === e.crewId);
+      const remainingSec = Math.max(0, Math.ceil((e.endsAt - nowMs) / 1000));
+      return {
+        id: e.id,
+        missionId: e.missionId,
+        missionName: m.name,
+        crewId: e.crewId,
+        crewName: c?.name || e.crewId,
+        startedAt: e.startedAt,
+        endsAt: e.endsAt,
+        remainingSec,
+        ready: remainingSec <= 0,
+      };
+    });
+
+    const quests = [
+      { key: "checkin", label: "每日开堡签到", description: "连签逐日递增奖励 + 1 扭蛋币 + 60 赛季经验", rewardPoints: 15, done: this.local.checkin },
+      { key: "bunker_upgrade", label: "建设升级一层", description: "升级任意楼层或向下开挖（+10 积分 + 35 经验）", rewardPoints: 10, done: this.local.upgradesToday > 0 },
+      { key: "boss_poke", label: "汇报牛老板", description: "点击 B1 牛老板互动满 10 次（+5 积分 + 25 经验）", rewardPoints: 5, done: this.local.bossPoke },
+      { key: "kudos_give", label: "请同站喝咖啡", description: "给榜上大佬送一杯冰红茶（+5 积分 + 25 经验）", rewardPoints: 5, done: this.local.kudosGive },
+    ];
+
+    const leaderboard = [
+      { rank: 1, userId: 101, name: "马力全开", deepestCode: "B9", totalLevel: 54, prosperity: 2680, era: 2 },
+      { rank: 2, userId: 102, name: "深地掘进王", deepestCode: "B7", totalLevel: 38, prosperity: 1920, era: 1 },
+      { rank: 3, userId: 103, name: "液冷老工程师", deepestCode: "B5", totalLevel: 26, prosperity: 1340, era: 1 },
+      { rank: 4, userId: 106, name: "我的地堡", deepestCode, totalLevel, prosperity, era, self: true },
+    ]
+      .sort((a, b) => (b.era ?? 1) - (a.era ?? 1) || b.prosperity - a.prosperity)
+      .map((r, i) => ({ ...r, rank: i + 1 }));
+
+    return {
+      day: this.local.day,
+      weekKey,
+      points: this.local.points,
+      pointsLabel: this.capabilities.mode === "sub2api-embedded" ? "PTS" : "积分",
+      quests,
+      completedQuestCount: quests.filter((q) => q.done).length,
+      totalQuestCount: quests.length,
+      kudosGivenToday: this.local.kudosGive,
+      stationKudos: { ...this.local.stationKudos },
+      eventsHandledToday: this.local.eventsHandled,
+      maxDailyEvents: 15,
+      bunker: {
+        floors,
+        unlockedCount,
+        totalFloors: FLOOR_CATALOG.length,
+        totalLevel,
+        deepestCode,
+        prosperity,
+        baseHourlyYield,
+        hourlyYield,
+        offlineCapHours,
+        pendingCollect,
+        vipInvites: this.local.vipInvites,
+        activeVipBuffUntil: this.local.activeVipBuffUntil > nowMs ? this.local.activeVipBuffUntil : 0,
+        activeVipBuffPct,
+        overclockChipBonus: Number(overclockChipBonus.toFixed(2)),
+        crew,
+        chips,
+        tech,
+        vips,
+        gacha: { tickets: this.local.gacha.tickets, singleCost: 20, tenCost: 180, totalRolls: this.local.gacha.totalRolls, pitySr: this.local.gacha.pitySr, pitySsr: this.local.gacha.pitySsr },
+        codex: {
+          crewCollected,
+          crewTotal: CREW_CATALOG.length,
+          chipsCollected,
+          chipsTotal: CHIP_CATALOG.length,
+          vipsMet,
+          vipsTotal: AI_SQUAD_CATALOG.length,
+          permanentBonusPct,
+          achievementBonusPct,
+          medalBonusPct,
+          starCoreBonusPct,
+        },
+        claimedMilestones: this.local.claimedMilestones[weekKey] || [],
+        leaderboard,
+        prestige: {
+          era,
+          eraTitle,
+          starCores: this.local.starCores,
+          totalStarCoresEarned: this.local.totalStarCoresEarned,
+          starCoreBonusPct,
+          canAscend,
+          reqProsperity,
+          reqUnderground,
+          ascendRewardCores,
+          critChancePct,
+          relics,
+        },
+        streak: {
+          ...this.local.streak,
+          nextMilestoneDay: Math.ceil((this.local.streak.totalCheckins + 1) / 30) * 30,
+        },
+        season: {
+          monthKey: this.local.season.monthKey,
+          xp: this.local.season.xp,
+          level: seasonLevel,
+          maxLevel: SEASON_MAX_LEVEL,
+          xpPerLevel: SEASON_XP_PER_LEVEL,
+          currentLevelXp: seasonCurrentLevelXp,
+          completedSeasons: this.local.season.completedSeasons,
+          claimableCount: seasonRewards.filter((r) => r.claimable).length,
+          rewards: seasonRewards,
+        },
+        expeditions: {
+          maxSlots: maxExpSlots,
+          active: activeExp,
+          readyCount: activeExp.filter((e) => e.ready).length,
+          catalog: EXPEDITION_DEFS.map((m) => ({
+            ...m,
+            effectiveDurationSec: Math.max(60, Math.round(m.durationSec * expDurMult)),
+            effectivePoints: Math.round(m.points * expRewMult),
+          })),
+        },
+        achievements: {
+          list: achievementList,
+          claimedCount: this.local.claimedAchievements.length,
+          totalCount: ACHIEVEMENT_DEFS.length,
+          claimableCount: achievementList.filter((a) => a.claimable).length,
+        },
+      },
+    };
+  }
+
+  private mapServerView(d: Record<string, unknown>): BunkerAppData {
+    const fallback = this.buildLocalAppData();
+    const rawB = (d.bunker ?? {}) as Partial<BunkerAppData["bunker"]>;
+    const b: BunkerAppData["bunker"] = {
+      ...fallback.bunker,
+      ...rawB,
+      prestige: rawB.prestige ?? fallback.bunker.prestige,
+      streak: rawB.streak ?? fallback.bunker.streak,
+      season: rawB.season ?? fallback.bunker.season,
+      expeditions: rawB.expeditions ?? fallback.bunker.expeditions,
+      achievements: rawB.achievements ?? fallback.bunker.achievements,
+    };
+    return {
+      day: String(d.day || fallback.day),
+      weekKey: String(d.weekKey || fallback.weekKey),
+      points: Number(d.gamePoints ?? fallback.points),
+      pointsLabel: this.capabilities.mode === "sub2api-embedded" ? "PTS" : "积分",
+      quests: Array.isArray(d.quests) ? (d.quests as BunkerAppData["quests"]) : fallback.quests,
+      completedQuestCount: Number(d.completedQuestCount ?? fallback.completedQuestCount),
+      totalQuestCount: Number(d.totalQuestCount ?? fallback.totalQuestCount),
+      kudosGivenToday: Boolean(d.kudosGivenToday),
+      stationKudos: (d.stationKudos as Record<string, number>) ?? fallback.stationKudos,
+      eventsHandledToday: Number(d.eventsHandledToday ?? 0),
+      maxDailyEvents: Number(d.maxDailyEvents ?? 15),
+      bunker: b,
+    };
+  }
+
+  private async postBunker(path: string, payload: Record<string, unknown>): Promise<{ ok: boolean; body: Record<string, unknown> }> {
+    const res = await fetch(this.url(path), {
+      method: "POST",
+      credentials: "include",
+      headers: this.headers(true),
+      body: JSON.stringify(payload),
+    });
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { ok: res.ok && body.success !== false, body };
+  }
+
+  async fetchBunker(): Promise<BunkerAppData> {
+    if (this.supportsServerBunker) {
+      try {
+        const res = await fetch(this.url("/api/v1/game/bunker"), { credentials: "include", headers: this.headers(), signal: AbortSignal.timeout(4000) });
+        if (res.ok) {
+          const body = await res.json();
+          if (body?.data) return this.mapServerView(body.data);
+        }
+      } catch {
+        // local fallback
+      }
+    }
+    return this.buildLocalAppData();
+  }
+
+  async unlockFloor(floorId: FloorId): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/unlock", { floorId });
+      if (!ok) return { ok: false, message: String(body.message || "开挖失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `${floorId.toUpperCase()} 开挖完成（+50 赛季经验）`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const idx = FLOOR_CATALOG.findIndex((f) => f.id === floorId);
+    const def = FLOOR_CATALOG[idx];
+    if (!def) return { ok: false, message: "未知楼层", data: this.buildLocalAppData() };
+    if (this.local.floors[floorId]?.unlocked) return { ok: false, message: `${def.code} 已解锁`, data: this.buildLocalAppData() };
+    if (idx > 0 && !this.local.floors[FLOOR_CATALOG[idx - 1].id]?.unlocked) return { ok: false, message: `请先开挖 ${FLOOR_CATALOG[idx - 1].code}`, data: this.buildLocalAppData() };
+    const view = this.buildLocalAppData();
+    const cost = view.bunker.floors[idx].discountedUnlockCost;
+    if (this.local.points < cost) return { ok: false, message: `积分不足，需 ${cost} 积分`, data: view };
+    this.local.points -= cost;
+    this.local.floors[floorId] = { unlocked: true, level: 1, chips: [] };
+    this.local.stats.totalUpgrades += 1;
+    if (this.local.upgradesToday === 0) this.addLocalPoints(10);
+    this.local.upgradesToday += 1;
+    this.addLocalSeasonXp(50);
+    saveLocal(this.local);
+    return { ok: true, message: `成功掘通 ${def.code} ${def.name}（+50 赛季经验）`, data: this.buildLocalAppData() };
+  }
+
+  async upgradeFloor(floorId: FloorId): Promise<{ ok: boolean; hitMilestone?: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/upgrade", { floorId });
+      if (!ok) return { ok: false, message: String(body.message || "升级失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      const hitMilestone = Boolean(d.hitMilestone);
+      return {
+        ok: true,
+        hitMilestone,
+        message: hitMilestone ? `质变突破 Lv.${d.newLevel}（产速 x${d.milestoneMult}）` : `升至 Lv.${d.newLevel}「${d.tierName}」`,
+        data: this.mapServerView(d.engagement as Record<string, unknown>),
+      };
+    }
+    const view = this.buildLocalAppData();
+    const f = view.bunker.floors.find((x) => x.id === floorId);
+    if (!f || !f.unlocked || f.nextUpgradeCost === null) return { ok: false, message: "暂不可升级", data: view };
+    if (this.local.points < f.nextUpgradeCost) return { ok: false, message: `积分不足，需 ${f.nextUpgradeCost} 积分`, data: view };
+    this.local.points -= f.nextUpgradeCost;
+    this.local.floors[floorId].level += 1;
+    this.local.stats.totalUpgrades += 1;
+    if (this.local.upgradesToday === 0) this.addLocalPoints(10);
+    this.local.upgradesToday += 1;
+    this.addLocalSeasonXp(35);
+    const hitMilestone = this.local.floors[floorId].level % 5 === 0;
+    saveLocal(this.local);
+    const next = this.buildLocalAppData();
+    const nf = next.bunker.floors.find((x) => x.id === floorId)!;
+    return {
+      ok: true,
+      hitMilestone,
+      message: hitMilestone ? `${nf.code} 质变突破 Lv.${nf.level}（产速 x${nf.milestoneMult}）` : `${nf.code} 升至 Lv.${nf.level}「${nf.tierName}」`,
+      data: next,
+    };
+  }
+
+  async upgradeTech(techId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/tech/upgrade", { techId });
+      if (!ok) return { ok: false, message: String(body.message || "研发失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `科技升级至 Lv.${d.newLevel}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const def = TECH_CATALOG.find((t) => t.id === techId);
+    const cur = this.local.tech[techId] || 0;
+    if (!def) return { ok: false, message: "未知科技", data: this.buildLocalAppData() };
+    const cost = techNextCost(def.baseCost, def.costMult, cur, def.maxLevel);
+    if (cost === null) return { ok: false, message: "已达满级", data: this.buildLocalAppData() };
+    if (this.local.points < cost) return { ok: false, message: `积分不足，需 ${cost} 积分`, data: this.buildLocalAppData() };
+    this.local.points -= cost;
+    this.local.tech[techId] = cur + 1;
+    this.addLocalSeasonXp(30);
+    saveLocal(this.local);
+    return { ok: true, message: `${def.name} 研发至 Lv.${cur + 1}`, data: this.buildLocalAppData() };
+  }
+
+  async startExpedition(missionId: string, crewId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/expedition/start", { missionId, crewId });
+      if (!ok) return { ok: false, message: String(body.message || "派遣失败"), data: await this.fetchBunker() };
+      return { ok: true, message: "远征小队已出发，返航后即可领取战利品", data: this.mapServerView((body.data as Record<string, unknown>).engagement as Record<string, unknown>) };
+    }
+    const m = EXPEDITION_DEFS.find((x) => x.id === missionId);
+    const c = CREW_CATALOG.find((x) => x.id === crewId);
+    if (!m || !c || !this.local.crew[crewId]) return { ok: false, message: "请选择已拥有的小马", data: this.buildLocalAppData() };
+    const view = this.buildLocalAppData();
+    if (this.local.expeditions.length >= view.bunker.expeditions.maxSlots) return { ok: false, message: "远征槽位已满", data: view };
+    if (this.local.expeditions.some((e) => e.crewId === crewId)) return { ok: false, message: `${c.name} 正在远征中`, data: view };
+    const dur = view.bunker.expeditions.catalog.find((x) => x.id === missionId)?.effectiveDurationSec ?? m.durationSec;
+    const now = Date.now();
+    this.local.expeditions.push({ id: `exp_${now.toString(36)}`, missionId, crewId, startedAt: now, endsAt: now + dur * 1000 });
+    saveLocal(this.local);
+    return { ok: true, message: `${c.name} 已出发执行「${m.name}」`, data: this.buildLocalAppData() };
+  }
+
+  async claimExpedition(expeditionId: string): Promise<{ ok: boolean; greatSuccess?: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/expedition/claim", { expeditionId });
+      if (!ok) return { ok: false, message: String(body.message || "尚未返航"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, greatSuccess: Boolean(d.greatSuccess), message: String(d.report || "远征战利品已入库"), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const idx = this.local.expeditions.findIndex((e) => e.id === expeditionId);
+    if (idx < 0) return { ok: false, message: "未找到远征记录", data: this.buildLocalAppData() };
+    const entry = this.local.expeditions[idx];
+    if (entry.endsAt > Date.now()) return { ok: false, message: "远征小队仍在路上", data: this.buildLocalAppData() };
+    const m = EXPEDITION_DEFS.find((x) => x.id === entry.missionId) || EXPEDITION_DEFS[0];
+    const c = CREW_CATALOG.find((x) => x.id === entry.crewId);
+    const crewRec = this.local.crew[entry.crewId];
+    const stars = Math.max(1, crewRec?.stars || 1);
+    const greatSuccess = Math.random() < Math.min(0.75, stars * 0.14);
+    const rewMult = (1 + (this.local.relics.relic_expedition || 0) * 0.1) * (greatSuccess ? 1.5 : 1);
+    const pts = Math.round(m.points * rewMult);
+    const tickets = m.tickets + (m.tickets === 0 && Math.random() < m.ticketChance ? 1 : 0) + (greatSuccess ? 1 : 0);
+    this.addLocalPoints(pts);
+    this.addLocalSeasonXp(m.seasonXp);
+    this.local.gacha.tickets += tickets;
+    this.local.vipInvites += m.invites;
+    this.local.starCores += m.starCores;
+    this.local.totalStarCoresEarned += m.starCores;
+    this.local.stats.expeditionsDone += 1;
+    if (crewRec && Math.random() < m.shardChance) crewRec.shards += greatSuccess ? 2 : 1;
+    if (m.grantChip) {
+      const pool = CHIP_CATALOG.filter((x) => x.rarity === "SR" || x.rarity === "SSR");
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (!this.local.chips[pick.id]) this.local.chips[pick.id] = { count: 1, level: 1 };
+      else this.local.chips[pick.id].count += 1;
+    }
+    this.local.expeditions.splice(idx, 1);
+    saveLocal(this.local);
+    return {
+      ok: true,
+      greatSuccess,
+      message: `${greatSuccess ? "大成功 " : ""}${c?.name || "小队"}${m.flavor}，收获 +${pts} 积分`,
+      data: this.buildLocalAppData(),
+    };
+  }
+
+  async claimSeasonReward(level: number): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/season/claim", { level });
+      if (!ok) return { ok: false, message: String(body.message || "领取失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `已领取 Lv.${level} 通行证奖励：${d.rewardSummary || ""}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const curLv = Math.min(SEASON_MAX_LEVEL, Math.floor(this.local.season.xp / SEASON_XP_PER_LEVEL));
+    if (curLv < level) return { ok: false, message: "尚未达成该赛季等级", data: this.buildLocalAppData() };
+    if (this.local.season.claimedLevels.includes(level)) return { ok: false, message: "已领取", data: this.buildLocalAppData() };
+    const rw = seasonRewardForLevel(level);
+    this.local.season.claimedLevels.push(level);
+    this.addLocalPoints(rw.points);
+    this.local.gacha.tickets += rw.tickets;
+    this.local.vipInvites += rw.invites;
+    this.local.starCores += rw.starCores;
+    this.local.totalStarCoresEarned += rw.starCores;
+    saveLocal(this.local);
+    return { ok: true, message: `已领取 Lv.${level} 通行证奖励：${rw.summary}`, data: this.buildLocalAppData() };
+  }
+
+  async claimAchievement(achievementId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/achievement/claim", { achievementId });
+      if (!ok) return { ok: false, message: String(body.message || "领取失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `成就达成：${d.rewardSummary || ""}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const view = this.buildLocalAppData();
+    const item = view.bunker.achievements.list.find((a) => a.id === achievementId);
+    if (!item || !item.claimable) return { ok: false, message: "尚未达成或已领取", data: view };
+    this.local.claimedAchievements.push(item.id);
+    this.addLocalPoints(item.points);
+    this.local.gacha.tickets += item.tickets;
+    this.local.starCores += item.starCores;
+    this.local.totalStarCoresEarned += item.starCores;
+    this.addLocalSeasonXp(45);
+    saveLocal(this.local);
+    return { ok: true, message: `解锁「${item.name}」：+${item.points} 积分与永久全局 +2%`, data: this.buildLocalAppData() };
+  }
+
+  async ascendBunker(): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/ascend", {});
+      if (!ok) return { ok: false, message: String(body.message || "暂未达成飞升门槛"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `成功飞升至纪元 ${d.newEra}，获得 +${d.gainCores} 枚星核`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const view = this.buildLocalAppData();
+    if (!view.bunker.prestige.canAscend) return { ok: false, message: "尚未达成飞升门槛", data: view };
+    const gain = view.bunker.prestige.ascendRewardCores;
+    this.local.era += 1;
+    this.local.starCores += gain;
+    this.local.totalStarCoresEarned += gain;
+    for (const f of FLOOR_CATALOG) {
+      const open = f.id === "surface" || f.id === "b1" || f.id === "b2";
+      const prevChips = this.local.floors[f.id]?.chips || [];
+      this.local.floors[f.id] = { unlocked: open, level: open ? 1 : 0, chips: open ? prevChips.slice(0, 1) : [] };
+    }
+    for (const rec of Object.values(this.local.crew)) {
+      if (rec.assignedFloor && !this.local.floors[rec.assignedFloor]?.unlocked) rec.assignedFloor = "";
+    }
+    this.local.points = 120 + (this.local.relics.relic_drill || 0) * 120;
+    this.local.lastCollectAt = Date.now();
+    this.addLocalSeasonXp(200);
+    saveLocal(this.local);
+    return { ok: true, message: `飞升至纪元 ${this.local.era}，获得 +${gain} 星核（单层等级上限 +5）`, data: this.buildLocalAppData() };
+  }
+
+  async upgradeRelic(relicId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/relic/upgrade", { relicId });
+      if (!ok) return { ok: false, message: String(body.message || "强化失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `星核圣物强化至 Lv.${d.newLevel}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const def = RELIC_CATALOG.find((r) => r.id === relicId);
+    const cur = this.local.relics[relicId] || 0;
+    if (!def) return { ok: false, message: "未知圣物", data: this.buildLocalAppData() };
+    const cost = relicNextCost(def.baseCost, def.costStep, cur, def.maxLevel);
+    if (cost === null) return { ok: false, message: "圣物已满级", data: this.buildLocalAppData() };
+    if (this.local.starCores < cost) return { ok: false, message: `星核不足，需 ${cost} 枚星核`, data: this.buildLocalAppData() };
+    this.local.starCores -= cost;
+    this.local.relics[relicId] = cur + 1;
+    this.addLocalSeasonXp(40);
+    saveLocal(this.local);
+    return { ok: true, message: `${def.name} 强化至 Lv.${cur + 1}`, data: this.buildLocalAppData() };
+  }
+
+  async recruitCrew(crewId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/crew/recruit", { crewId });
+      if (!ok) return { ok: false, message: String(body.message || "招募失败"), data: await this.fetchBunker() };
+      return { ok: true, message: "新小马已报到", data: this.mapServerView((body.data as Record<string, unknown>).engagement as Record<string, unknown>) };
+    }
+    const def = CREW_CATALOG.find((c) => c.id === crewId);
+    if (!def || this.local.crew[crewId]) return { ok: false, message: "已在编队中", data: this.buildLocalAppData() };
+    if (this.local.points < def.recruitCost) return { ok: false, message: `积分不足，需 ${def.recruitCost}`, data: this.buildLocalAppData() };
+    this.local.points -= def.recruitCost;
+    this.local.crew[crewId] = { stars: 1, shards: 0, assignedFloor: "" };
+    this.addLocalSeasonXp(40);
+    saveLocal(this.local);
+    return { ok: true, message: `成功招募 ${def.name}`, data: this.buildLocalAppData() };
+  }
+
+  async assignCrew(crewId: string, floorId: UndergroundFloorId | ""): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/crew/assign", { crewId, floorId });
+      if (!ok) return { ok: false, message: String(body.message || "派驻失败"), data: await this.fetchBunker() };
+      return { ok: true, message: floorId ? `已派驻至 ${floorId.toUpperCase()}` : "已调回待命", data: this.mapServerView((body.data as Record<string, unknown>).engagement as Record<string, unknown>) };
+    }
+    const rec = this.local.crew[crewId];
+    if (!rec) return { ok: false, message: "未拥有该小马", data: this.buildLocalAppData() };
+    if (floorId) {
+      const f = this.local.floors[floorId];
+      if (!f?.unlocked) return { ok: false, message: "目标楼层未解锁", data: this.buildLocalAppData() };
+      const maxSlots = slotsForLevel(f.level);
+      const others = Object.entries(this.local.crew).filter(([cid, r]) => cid !== crewId && r.assignedFloor === floorId);
+      if (others.length >= maxSlots) others[0][1].assignedFloor = "";
+    }
+    rec.assignedFloor = floorId;
+    saveLocal(this.local);
+    return { ok: true, message: floorId ? `已派驻至 ${floorId.toUpperCase()}` : "已调回待命", data: this.buildLocalAppData() };
+  }
+
+  async starUpCrew(crewId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/crew/star", { crewId });
+      if (!ok) return { ok: false, message: String(body.message || "升星失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `成功升至 ${d.newStars} 星`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const rec = this.local.crew[crewId];
+    if (!rec || rec.stars >= 5) return { ok: false, message: "已达满星", data: this.buildLocalAppData() };
+    const need = STAR_SHARDS[rec.stars];
+    if (rec.shards < need) return { ok: false, message: `碎片不足，需 ${need} 片`, data: this.buildLocalAppData() };
+    rec.shards -= need;
+    rec.stars += 1;
+    this.addLocalSeasonXp(55);
+    saveLocal(this.local);
+    return { ok: true, message: `成功升至 ${rec.stars} 星`, data: this.buildLocalAppData() };
+  }
+
+  async equipChip(floorId: UndergroundFloorId, slotIndex: number, chipId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/chip/equip", { floorId, slotIndex, chipId });
+      if (!ok) return { ok: false, message: String(body.message || "装卸失败"), data: await this.fetchBunker() };
+      return { ok: true, message: chipId ? "芯片已插装生效" : "已卸下芯片", data: this.mapServerView((body.data as Record<string, unknown>).engagement as Record<string, unknown>) };
+    }
+    const f = this.local.floors[floorId];
+    if (!f?.unlocked) return { ok: false, message: "楼层未解锁", data: this.buildLocalAppData() };
+    const maxSlots = slotsForLevel(f.level);
+    const chips = [...(f.chips || [])];
+    while (chips.length <= slotIndex) chips.push("");
+    if (!chipId) chips[slotIndex] = "";
+    else {
+      for (let i = 0; i < chips.length; i += 1) if (i !== slotIndex && chips[i] === chipId) chips[i] = "";
+      chips[slotIndex] = chipId;
+    }
+    f.chips = chips.filter(Boolean).slice(0, maxSlots);
+    saveLocal(this.local);
+    return { ok: true, message: chipId ? "芯片已插装生效" : "已卸下芯片", data: this.buildLocalAppData() };
+  }
+
+  async upgradeChip(chipId: string): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/chip/upgrade", { chipId });
+      if (!ok) return { ok: false, message: String(body.message || "强化失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `芯片强化至 Lv.${d.newLevel}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const rec = this.local.chips[chipId];
+    if (!rec || rec.level >= 5) return { ok: false, message: "已达满级", data: this.buildLocalAppData() };
+    const cost = CHIP_UPGRADE_COSTS[rec.level];
+    if (this.local.points < cost) return { ok: false, message: `积分不足，需 ${cost}`, data: this.buildLocalAppData() };
+    this.local.points -= cost;
+    rec.level += 1;
+    this.addLocalSeasonXp(35);
+    saveLocal(this.local);
+    return { ok: true, message: `芯片强化至 Lv.${rec.level}`, data: this.buildLocalAppData() };
+  }
+
+  async rollGacha(count: 1 | 10): Promise<{ ok: boolean; message: string; rewards: GachaRewardItem[]; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/gacha/roll", { count });
+      if (!ok) return { ok: false, message: String(body.message || "扭蛋失败"), rewards: [], data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: count === 10 ? "十连开仓完成" : "扭蛋出仓成功", rewards: (d.rewards as GachaRewardItem[]) || [], data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const g = this.local.gacha;
+    if (count === 1 && g.tickets >= 1) g.tickets -= 1;
+    else if (count === 10 && g.tickets >= 10) g.tickets -= 10;
+    else {
+      const cost = count === 10 ? 180 : 20;
+      if (this.local.points < cost) return { ok: false, message: `积分不足，需 ${cost} 积分`, rewards: [], data: this.buildLocalAppData() };
+      this.local.points -= cost;
+    }
+    const luck = (this.local.tech.gacha_luck || 0) * 0.012;
+    const rewards: GachaRewardItem[] = [];
+    for (let i = 0; i < count; i += 1) {
+      g.totalRolls += 1;
+      g.pitySr += 1;
+      g.pitySsr += 1;
+      const r = Math.random();
+      let rarity: Rarity = "R";
+      if (g.pitySsr >= 30 || r < 0.08 + luck * 0.4) {
+        rarity = "SSR";
+        g.pitySsr = 0;
+        g.pitySr = 0;
+      } else if (g.pitySr >= 10 || r < 0.34 + luck) {
+        rarity = "SR";
+        g.pitySr = 0;
+      }
+      const cat = Math.random();
+      if (cat < 0.44) {
+        const pool = CREW_CATALOG.filter((c) => c.rarity === rarity);
+        const pick = pool[Math.floor(Math.random() * pool.length)] || CREW_CATALOG[0];
+        if (!this.local.crew[pick.id]) {
+          this.local.crew[pick.id] = { stars: 1, shards: 0, assignedFloor: "" };
+          rewards.push({ kind: "crew", id: pick.id, name: pick.name, rarity: pick.rarity, detail: `新入队 ${pick.role}`, isNew: true });
+        } else {
+          const add = rarity === "SSR" ? 3 : rarity === "SR" ? 2 : 1;
+          this.local.crew[pick.id].shards += add;
+          rewards.push({ kind: "shard", id: pick.id, name: `${pick.name} 碎片`, rarity: pick.rarity, detail: `+${add} 升星碎片` });
+        }
+      } else if (cat < 0.84) {
+        const pool = CHIP_CATALOG.filter((c) => c.rarity === rarity);
+        const pick = pool[Math.floor(Math.random() * pool.length)] || CHIP_CATALOG[0];
+        const isNew = !this.local.chips[pick.id];
+        if (isNew) this.local.chips[pick.id] = { count: 1, level: 1 };
+        else this.local.chips[pick.id].count += 1;
+        rewards.push({ kind: "chip", id: pick.id, name: pick.name, rarity: pick.rarity, detail: pick.effectLabel, isNew });
+      } else {
+        this.local.vipInvites += 1;
+        const pts = rarity === "SSR" ? 32 : rarity === "SR" ? 18 : 10;
+        this.addLocalPoints(pts);
+        rewards.push({ kind: "invite", id: "vip_invite", name: "AI 天团邀请函", rarity, detail: `+1 邀请函与 +${pts} 积分` });
+      }
+    }
+    this.addLocalSeasonXp(count * 20);
+    saveLocal(this.local);
+    return { ok: true, message: count === 10 ? "十连开仓完成" : "扭蛋出仓成功", rewards, data: this.buildLocalAppData() };
+  }
+
+  async greetAiVip(vipId: string, useInvite = false): Promise<{ ok: boolean; awarded: number; extra: string; name: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/vip/greet", { vipId, useInvite });
+      if (!ok) return { ok: false, awarded: 0, extra: String(body.message || "接待失败"), name: "", data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, awarded: Number(d.awardedPoints || 0), extra: String(d.extra || ""), name: String(d.name || ""), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
+    if (!def) return { ok: false, awarded: 0, extra: "未知访客", name: "", data: this.buildLocalAppData() };
+    if (useInvite) {
+      if (this.local.vipInvites < 1) return { ok: false, awarded: 0, extra: "VIP 邀请函不足", name: def.name, data: this.buildLocalAppData() };
+      this.local.vipInvites -= 1;
+    }
+    const bonusPct = (this.local.tech.vip_magnet || 0) * 10 + (this.local.relics.relic_troupe || 0) * 12;
+    const pts = Math.round(def.rewardPoints * (1 + bonusPct / 100));
+    this.addLocalPoints(pts);
+    this.addLocalSeasonXp(45);
+    this.local.vipsMet[def.id] = (this.local.vipsMet[def.id] || 0) + 1;
+    this.local.stats.vipsTotal += 1;
+    let extra = "";
+    if (def.id === "cmei" || def.id === "doubao") {
+      this.local.gacha.tickets += 1;
+      extra = "扭蛋币 +1";
+    } else if (def.id === "dafeiyu") {
+      this.local.vipInvites += 1;
+      extra = "VIP 邀请函 +1";
+    } else if (def.id === "luna-lab" || def.id === "kmei") {
+      const pool = CHIP_CATALOG.filter((c) => c.rarity === "R" || c.rarity === "SR");
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (!this.local.chips[pick.id]) this.local.chips[pick.id] = { count: 1, level: 1 };
+      else this.local.chips[pick.id].count += 1;
+      extra = `获赠芯片「${pick.name}」`;
+    } else if (def.id === "hajimi" || def.id === "gmei") {
+      const pct = Math.round((def.id === "hajimi" ? 30 : 25) * (1 + (this.local.relics.relic_troupe || 0) * 0.1));
+      this.local.activeVipBuffPct = pct;
+      this.local.activeVipBuffUntil = Date.now() + 10 * 60 * 1000;
+      extra = `全堡产速 +${pct}%（10 分钟）`;
+    }
+    saveLocal(this.local);
+    return { ok: true, awarded: pts, extra, name: def.name, data: this.buildLocalAppData() };
+  }
+
+  async claimMilestone(tierId: string, stationTokens: number): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/milestone/claim", { tierId, stationTokens });
+      if (!ok) return { ok: false, message: String(body.message || "领取失败"), data: await this.fetchBunker() };
+      const d = body.data as Record<string, unknown>;
+      return { ok: true, message: `已领取空投：${d.rewardSummary || ""}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+    }
+    const def = STATION_MILESTONE_DEFS.find((m) => m.id === tierId);
+    if (!def || stationTokens < def.targetTokens) return { ok: false, message: "尚未达成该里程碑", data: this.buildLocalAppData() };
+    const wk = this.local.weekKey;
+    const list = this.local.claimedMilestones[wk] || [];
+    if (list.includes(def.id)) return { ok: false, message: "本周已领取", data: this.buildLocalAppData() };
+    list.push(def.id);
+    this.local.claimedMilestones[wk] = list;
+    this.addLocalPoints(def.points);
+    this.local.gacha.tickets += def.tickets;
+    this.local.vipInvites += def.invites;
+    this.addLocalSeasonXp(60);
+    saveLocal(this.local);
+    return { ok: true, message: `已领取空投：${def.rewardSummary}`, data: this.buildLocalAppData() };
+  }
+
+  async collectIdle(): Promise<{ collected: number; critical?: boolean; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/collect", {});
+      if (ok) {
+        const d = body.data as Record<string, unknown>;
+        return { collected: Number(d.collected || 0), critical: Boolean(d.critical), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+      }
+    }
+    const cur = this.buildLocalAppData();
+    let collected = cur.bunker.pendingCollect;
+    let critical = false;
+    if (collected > 0) {
+      if (Math.random() * 100 < cur.bunker.prestige.critChancePct) {
+        critical = true;
+        collected *= 2;
+      }
+      this.addLocalPoints(collected);
+      this.addLocalSeasonXp(25);
+      this.local.lastCollectAt = Date.now();
+      saveLocal(this.local);
+    }
+    return { collected, critical, data: this.buildLocalAppData() };
+  }
+
+  async triggerEvent(kind: BunkerEventKind): Promise<{ awarded: number; critical?: boolean; label: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/event", { kind });
+      if (ok) {
+        const d = body.data as Record<string, unknown>;
+        return { awarded: Number(d.awardedPoints || 0), critical: Boolean(d.critical), label: String(d.label || EVENT_REWARDS[kind].label), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+      }
+    }
+    const spec = EVENT_REWARDS[kind];
+    const cur = this.buildLocalAppData();
+    let awarded = 0;
+    let critical = false;
+    if (this.local.eventsHandled < 15) {
+      this.local.eventsHandled += 1;
+      awarded = spec.points;
+      if (Math.random() * 100 < cur.bunker.prestige.critChancePct) {
+        critical = true;
+        awarded *= 2;
+      }
+      this.addLocalPoints(awarded);
+      this.addLocalSeasonXp(15);
+      this.local.stats.eventsTotal += 1;
+      saveLocal(this.local);
+    }
+    return { awarded, critical, label: spec.label, data: this.buildLocalAppData() };
+  }
+
+  async checkin(): Promise<{ awarded: number; alreadyDone: boolean; streakBonusMsg?: string; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/engagement/checkin", {});
+      if (ok) {
+        const d = body.data as Record<string, unknown>;
+        return {
+          awarded: Number(d.awardedPoints || 0),
+          alreadyDone: Boolean(d.alreadyDone),
+          streakBonusMsg: String(d.streakBonusMsg || ""),
+          data: this.mapServerView(d.engagement as Record<string, unknown>),
+        };
+      }
+    }
+    if (this.local.checkin) return { awarded: 0, alreadyDone: true, data: this.buildLocalAppData() };
+    const today = shanghaiDayKey();
+    const prev = shanghaiPrevDayKey();
+    this.local.checkin = true;
+    const st = this.local.streak;
+    st.current = st.lastDay === prev ? st.current + 1 : 1;
+    st.best = Math.max(st.best, st.current);
+    st.totalCheckins += 1;
+    st.lastDay = today;
+    const awarded = 15 + Math.min(30, (st.current - 1) * 3);
+    this.addLocalPoints(awarded);
+    this.local.gacha.tickets += 1;
+    this.addLocalSeasonXp(60);
+    let streakBonusMsg = "";
+    if (st.current % 7 === 0) {
+      this.local.gacha.tickets += 2;
+      this.local.vipInvites += 1;
+      streakBonusMsg = `连续 ${st.current} 天额外送 2 扭蛋币与 1 邀请函`;
+    }
+    if (st.totalCheckins % 30 === 0) {
+      st.monthlyMedals += 1;
+      this.local.starCores += 2;
+      this.local.totalStarCoresEarned += 2;
+      streakBonusMsg = `累计 ${st.totalCheckins} 天颁授永久全勤勋章与 2 星核`;
+    }
+    saveLocal(this.local);
+    return { awarded, alreadyDone: false, streakBonusMsg, data: this.buildLocalAppData() };
+  }
+
+  async sendKudos(targetUserId: number | string): Promise<{ awarded: number; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/engagement/kudos", { targetUserId });
+      if (ok) {
+        const d = body.data as Record<string, unknown>;
+        return { awarded: Number(d.awardedPoints || 0), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+      }
+    }
+    let awarded = 0;
+    if (!this.local.kudosGive) {
+      this.local.kudosGive = true;
+      const k = String(targetUserId);
+      this.local.stationKudos[k] = (this.local.stationKudos[k] || 0) + 1;
+      awarded = 5;
+      this.addLocalPoints(awarded);
+      this.addLocalSeasonXp(25);
+      saveLocal(this.local);
+    }
+    return { awarded, data: this.buildLocalAppData() };
+  }
+
+  async claimBossEgg(hits: number): Promise<{ awarded: number; data: BunkerAppData }> {
+    if (this.supportsServerBunker) {
+      const { ok, body } = await this.postBunker("/api/v1/game/engagement/boss-egg", { hits });
+      if (ok) {
+        const d = body.data as Record<string, unknown>;
+        return { awarded: Number(d.awardedPoints || 0), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+      }
+    }
+    let awarded = 0;
+    if (hits >= 10 && !this.local.bossPoke) {
+      this.local.bossPoke = true;
+      awarded = 5;
+      this.addLocalPoints(awarded);
+      this.addLocalSeasonXp(25);
+      saveLocal(this.local);
+    }
+    return { awarded, data: this.buildLocalAppData() };
+  }
+}
