@@ -32,7 +32,9 @@ export type BunkerIconName =
   | "codex"
   | "star"
   | "flask"
-  | "gift";
+  | "gift"
+  | "help"
+  | "expand";
 
 const PATHS: Record<BunkerIconName, string> = {
   coin: `<circle cx="8" cy="8" r="5.5"/><path d="M8 5v6M6.5 6.8h3M6.5 9.2h3"/>`,
@@ -65,6 +67,8 @@ const PATHS: Record<BunkerIconName, string> = {
   star: `<path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.3 4.4 13.2l.7-4-2.9-2.8 4-.6z"/>`,
   flask: `<path d="M6 2.5h4M7 2.5v3.2L3.5 12a1.4 1.4 0 0 0 1.2 2h6.6a1.4 1.4 0 0 0 1.2-2L9 5.7V2.5M5 10.2h6"/>`,
   gift: `<rect x="2.5" y="6.5" width="11" height="7" rx="1"/><path d="M2.5 9.2h11M8 6.5v7M8 6.5c-1.8 0-3-1-2.5-2.2.5-1 2-.5 2.5 2.2zm0 0c1.8 0 3-1 2.5-2.2-.5-1-2-.5-2.5 2.2z"/>`,
+  help: `<circle cx="8" cy="8" r="5.8"/><path d="M6.3 6.2a1.8 1.8 0 0 1 3.4.7c0 1.1-1.7 1.3-1.7 2.4M8 11.6h.01"/>`,
+  expand: `<path d="M3 6.5V3h3.5M13 6.5V3H9.5M3 9.5V13h3.5M13 9.5V13H9.5"/>`,
 };
 
 export function uiIcon(name: BunkerIconName, size = 15): string {

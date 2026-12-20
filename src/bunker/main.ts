@@ -47,6 +47,53 @@ function fmtDuration(sec: number): string {
   return `${m}分${String(r).padStart(2, "0")}秒`;
 }
 
+const TUTORIAL_KEY = "oh_haolema_tutorial_v1";
+
+interface TutorialStep {
+  title: string;
+  body: string;
+  tip: string;
+  target?: string;
+  position: "top" | "bottom";
+}
+
+const TUTORIAL_STEPS: TutorialStep[] = [
+  {
+    title: "欢迎入驻 3A 算力地堡",
+    body: "你是本座地下算力地堡的总控堡主！地堡 24 小时自动挂机产出游戏积分，用于向下开挖 B1 到 B10、招募 3A 小马船员、抽扭蛋与收集官方 AI 天团。游戏积分与真实网关钱包严格隔离，放心畅玩。",
+    tip: "电脑端支持滚轮上下逛楼层、鼠标拖拽平移；手机端支持单指任意滑动与双指捏合缩放。",
+    position: "bottom",
+  },
+  {
+    title: "第 1 步：先收第一桶离线产出",
+    body: "地堡哪怕离线也会持续蓄能（升级科技与星核圣物最高可扩至 72 小时）。点击右上角高亮的「收取产出」按钮，立刻把已蓄积的积分收入囊中！",
+    tip: "点击场景里冒出的冰红茶、液冷泄压、撸橘猫或矿脉气泡，也能随时领额外积分。",
+    target: "[data-collect-idle]",
+    position: "bottom",
+  },
+  {
+    title: "第 2 步：向下开挖与 5 级质变跃迁",
+    body: "点击底部「建设」即可开挖新楼层（B1~B10）和研发 6 大地堡科技。每层升到 Lv.5、Lv.10、Lv.15 都会触发产速翻倍质变；发育成熟后还能在「纪元飞升」重置楼层拿星核永久倍增，连续玩数月不停歇！",
+    tip: "直接点击画面里的任意楼层，也能呼出快捷操作卡片，随时插装楼层增益芯片。",
+    target: '[data-dock="build"]',
+    position: "top",
+  },
+  {
+    title: "第 3 步：小马派驻、地心远征与 AI 天团",
+    body: "点击底部「马团」可将 10 位 3A 小马分配到专精楼层激活岗位共鸣，还能派出 15 分钟到 24 小时的「地心远征」定时收菜，或用 VIP 邀请函请哈吉米、C 妹、G 妹等 8 位官方 AI 天团坐电梯来串门送礼。",
+    tip: "B3 扭蛋机支持 10 抽 SR 保底与 30 抽 SSR 保底，每日签到和远征都会白送免费扭蛋币。",
+    target: '[data-dock="crew"]',
+    position: "top",
+  },
+  {
+    title: "第 4 步：每天 1 分钟正反馈闭环",
+    body: "点击底部「任务」完成每日连签（满 30 天颁授永久全勤勋章），所有操作都会推进 30 级免费「月度赛季通行证」和 24 项永久产速「终身成就」。平时使用 API 消耗的 Token 还会自动激活顶部青色超频倍率！",
+    tip: "如果在内嵌窗口里觉得画面偏小，点右上角「大屏」按钮即可一键全屏或独立大窗畅玩。随时可点右上角「?」重看本教程。",
+    target: '[data-dock="quests"]',
+    position: "top",
+  },
+];
+
 const COW_BOSS_MASCOT_SVG = `
 <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
   <path d="M9 14c-3-3-3-7 0-9 1 3 3 4 5 5M31 14c3-3 3-7 0-9-1 3-3 4-5 5" stroke="#f2cf84" stroke-width="2" stroke-linecap="round"/>
@@ -82,6 +129,8 @@ class BunkerGameApp {
   private gachaSpinning = false;
   private lastGachaRewards: GachaRewardItem[] = [];
   private toastTimer = 0;
+  private tutorialStep = -1;
+  private readonly isEmbedded = new URLSearchParams(window.location.search).get("embed") === "1" || window.self !== window.top;
 
   constructor(private readonly root: HTMLElement) {
     this.mountShell();
@@ -93,7 +142,7 @@ class BunkerGameApp {
 
   private mountShell(): void {
     this.root.innerHTML = `
-      <div class="bunker-viewport">
+      <div class="bunker-viewport ${this.isEmbedded ? "is-embedded" : ""}">
         <div class="bunker-stage-host" data-stage-host></div>
 
         <header class="hud-top">
@@ -133,16 +182,30 @@ class BunkerGameApp {
               ${uiIcon("crate", 15)}
               <span data-collect-label>暂无离线产出</span>
             </button>
+            <button type="button" class="brass-panel square-btn" data-open-tutorial title="新手教程" aria-label="新手教程">
+              ${uiIcon("help", 16)}
+            </button>
             <button type="button" class="brass-panel square-btn" data-toggle-sound title="开关音效" aria-label="开关音效">
               ${uiIcon("soundOff", 16)}
             </button>
             <button type="button" class="brass-panel square-btn" data-open="codex" title="图鉴与超频工牌" aria-label="图鉴与超频工牌">
               ${uiIcon("codex", 16)}
             </button>
+            <button type="button" class="brass-panel square-btn" data-toggle-fullscreen title="${this.isEmbedded ? "独立大屏打开" : "切换全屏"}" aria-label="${this.isEmbedded ? "独立大屏打开" : "切换全屏"}">
+              ${uiIcon("expand", 15)}
+            </button>
           </div>
         </header>
 
         <aside class="brass-panel floor-inspector" data-floor-inspector hidden></aside>
+
+        <div class="brass-panel mobile-zoom-fab" role="group" aria-label="手机端视角缩放">
+          <button type="button" class="zoom-btn" data-zoom="-" aria-label="缩小">${uiIcon("zoomOut", 14)}</button>
+          <button type="button" class="zoom-btn" data-zoom="reset" aria-label="复位">${uiIcon("reset", 14)}</button>
+          <button type="button" class="zoom-btn" data-zoom="+" aria-label="放大">${uiIcon("zoomIn", 14)}</button>
+        </div>
+
+        <aside class="brass-panel tour-card" data-tour-card role="dialog" aria-label="新手引导" hidden></aside>
 
         <footer class="hud-bottom">
           <div class="hud-bottom-left">
@@ -303,11 +366,38 @@ class BunkerGameApp {
             this.sound.playUpgrade();
             this.canvas.celebrateFloor("b2", `${res.critical ? "超级暴击 x2 " : "收取离线产出 "}+${res.collected}`, res.critical ? "#ffd866" : "#57d68d");
             this.showToast(`${res.critical ? "触发超频暴击 x2，双倍" : "已"}收取离线产出 ${res.collected} 积分（+25 赛季经验）`);
+            if (this.tutorialStep === 1) {
+              this.tutorialStep = 2;
+              this.renderTutorial();
+            }
           }
         })
         .finally(() => {
           this.busyAction = false;
         });
+    });
+
+    this.root.querySelector<HTMLButtonElement>("[data-open-tutorial]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      this.closePanel();
+      this.startTutorial(0);
+    });
+
+    this.root.querySelector<HTMLButtonElement>("[data-toggle-fullscreen]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      if (this.isEmbedded) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("embed");
+        window.open(cleanUrl.toString(), "_blank", "noopener");
+        return;
+      }
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.().catch(() => {
+          this.showToast("当前浏览器未允许全屏模式");
+        });
+      } else {
+        void document.exitFullscreen?.();
+      }
     });
 
     this.root.querySelector<HTMLButtonElement>("[data-toggle-sound]")?.addEventListener("click", (e) => {
@@ -333,6 +423,10 @@ class BunkerGameApp {
     this.root.querySelector("[data-close-modal]")?.addEventListener("click", () => this.closePanel());
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        if (this.tutorialStep >= 0) {
+          this.finishTutorial(false);
+          return;
+        }
         this.closePanel();
         this.selectedFloor = null;
         this.canvas.setSelectedFloor(null);
@@ -380,6 +474,7 @@ class BunkerGameApp {
   private async bootstrap(): Promise<void> {
     await this.gateway.discover();
     await this.refreshAll();
+    this.maybeStartFirstTimeTutorial();
     window.setInterval(() => {
       if (!document.hidden) void this.refreshRankingOnly();
     }, 30000);
@@ -1551,6 +1646,93 @@ class BunkerGameApp {
           this.showToast(res.message);
         });
       });
+    });
+  }
+
+  private maybeStartFirstTimeTutorial(): void {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("test") === "1") return;
+    try {
+      if (window.localStorage.getItem(TUTORIAL_KEY) === "done") return;
+    } catch {
+      return;
+    }
+    window.setTimeout(() => {
+      if (this.activePanel === "none" && this.tutorialStep < 0) {
+        this.startTutorial(0);
+      }
+    }, 600);
+  }
+
+  private startTutorial(step = 0): void {
+    this.tutorialStep = Math.max(0, Math.min(TUTORIAL_STEPS.length - 1, step));
+    this.renderTutorial();
+  }
+
+  private finishTutorial(showGreeting = true): void {
+    this.tutorialStep = -1;
+    this.clearTutorialHighlights();
+    const card = this.root.querySelector<HTMLElement>("[data-tour-card]");
+    if (card) card.hidden = true;
+    try {
+      window.localStorage.setItem(TUTORIAL_KEY, "done");
+    } catch {
+      // ignore storage errors
+    }
+    if (showGreeting) {
+      this.sound.playCoin();
+      this.showToast("新手引导完成，祝堡主早日掘穿 B10 冲刺星际母港");
+    }
+  }
+
+  private clearTutorialHighlights(): void {
+    this.root.querySelectorAll(".is-tour-highlight").forEach((el) => el.classList.remove("is-tour-highlight"));
+  }
+
+  private renderTutorial(): void {
+    const card = this.root.querySelector<HTMLElement>("[data-tour-card]");
+    if (!card) return;
+    this.clearTutorialHighlights();
+    if (this.tutorialStep < 0 || this.tutorialStep >= TUTORIAL_STEPS.length) {
+      card.hidden = true;
+      return;
+    }
+    const step = TUTORIAL_STEPS[this.tutorialStep];
+    const isLast = this.tutorialStep === TUTORIAL_STEPS.length - 1;
+    card.hidden = false;
+    card.classList.toggle("is-top", step.position === "top");
+    card.classList.toggle("is-bottom", step.position === "bottom");
+
+    if (step.target) {
+      this.root.querySelector(step.target)?.classList.add("is-tour-highlight");
+    }
+
+    card.innerHTML = `
+      <div class="tour-head">
+        <div class="mascot-avatar" style="width:36px;height:36px;flex-shrink:0">${COW_BOSS_MASCOT_SVG}</div>
+        <div class="tour-title">${esc(step.title)}</div>
+        <span class="tour-step-pill">${this.tutorialStep + 1} / ${TUTORIAL_STEPS.length}</span>
+      </div>
+      <div class="tour-body">${esc(step.body)}</div>
+      <div class="tour-tip">${esc(step.tip)}</div>
+      <div class="tour-actions">
+        <button type="button" class="action-btn is-ghost" data-tour-skip>跳过引导</button>
+        <div style="display:flex;gap:6px">
+          ${this.tutorialStep > 0 ? `<button type="button" class="action-btn is-ghost" data-tour-prev>上一步</button>` : ""}
+          <button type="button" class="action-btn is-gold" data-tour-next>${isLast ? "开始经营地堡" : "下一步"}</button>
+        </div>
+      </div>
+    `;
+
+    card.querySelector("[data-tour-skip]")?.addEventListener("click", () => this.finishTutorial(false));
+    card.querySelector("[data-tour-prev]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      this.startTutorial(this.tutorialStep - 1);
+    });
+    card.querySelector("[data-tour-next]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      if (isLast) this.finishTutorial(true);
+      else this.startTutorial(this.tutorialStep + 1);
     });
   }
 

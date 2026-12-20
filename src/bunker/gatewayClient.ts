@@ -270,12 +270,23 @@ function saveLocal(data: LocalBunkerSave): void {
   }
 }
 
+let syncedHostToken = "";
+if (typeof window !== "undefined") {
+  window.addEventListener("message", (event) => {
+    if (event.origin !== window.location.origin) return;
+    const payload = event.data as { type?: string; token?: string } | null;
+    if (payload?.type === "ohlao:auth-sync" && typeof payload.token === "string") {
+      syncedHostToken = payload.token.trim();
+    }
+  });
+}
+
 function readRuntime(): { apiBase: string; forceDemo: boolean; token: string } {
   const url = new URL(window.location.href);
   const rt = ((window as unknown as { OH_HAOLEMA_RUNTIME?: RuntimeConf }).OH_HAOLEMA_RUNTIME ?? {}) as RuntimeConf;
   const apiBase = String(url.searchParams.get("api") ?? rt.apiBase ?? "").trim().replace(/\/+$/, "");
   const forceDemo = url.searchParams.get("demo") === "1";
-  const token = String(url.searchParams.get("token") ?? window.localStorage.getItem("auth_token") ?? "").trim();
+  const token = String(url.searchParams.get("token") ?? (syncedHostToken || window.localStorage.getItem("auth_token") || "")).trim();
   return { apiBase, forceDemo, token };
 }
 

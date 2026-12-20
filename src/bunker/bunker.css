@@ -21,9 +21,9 @@
   --ui-state-ok: #57d68d;
   --ui-state-warn: #ebb44c;
 
-  --fs-lg: 15px;
-  --fs-md: 13px;
-  --fs-sm: 11px;
+  --fs-lg: 16px;
+  --fs-md: 14px;
+  --fs-sm: 12px;
   --radius-panel: 10px;
   --radius-ctrl: 7px;
 }
@@ -41,6 +41,7 @@ body,
 #bunker-app {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: var(--ui-surface-canvas);
   color: var(--ui-text-primary);
@@ -776,15 +777,25 @@ input:focus-visible {
   display: none;
 }
 
+.mobile-zoom-fab {
+  display: none;
+  position: absolute;
+  right: 8px;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  z-index: 11;
+  overflow: hidden;
+  opacity: 0.88;
+}
+
 @media (max-width: 760px) {
   .hud-top {
-    top: 8px;
+    top: calc(8px + env(safe-area-inset-top, 0px));
     left: 8px;
     right: 8px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto auto;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
   }
   .hud-group {
     display: contents;
@@ -792,14 +803,15 @@ input:focus-visible {
   .brand-plaque {
     grid-column: 1 / 2;
     grid-row: 1;
-    height: 38px;
-    padding: 0 9px 0 7px;
-    gap: 7px;
+    height: 36px;
+    padding: 0 8px 0 6px;
+    gap: 6px;
     min-width: 0;
   }
   .brand-emblem {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
+    font-size: 10px;
     flex-shrink: 0;
   }
   .brand-name {
@@ -815,34 +827,40 @@ input:focus-visible {
   .collect-btn {
     grid-column: 2 / 3;
     grid-row: 1;
-    height: 38px;
+    height: 36px;
     min-width: 0;
-    padding: 0 9px;
+    padding: 0 8px;
     font-size: 11px;
     gap: 4px;
   }
   .square-btn {
-    width: 36px;
-    height: 38px;
+    width: 32px;
+    height: 36px;
     grid-row: 1;
   }
-  .square-btn[data-toggle-sound] {
+  .square-btn[data-open-tutorial] {
     grid-column: 3 / 4;
   }
-  .square-btn[data-open="codex"] {
+  .square-btn[data-toggle-sound] {
     grid-column: 4 / 5;
+  }
+  .square-btn[data-open="codex"] {
+    grid-column: 5 / 6;
+  }
+  .square-btn[data-toggle-fullscreen] {
+    display: none;
   }
   .gauge-strip {
     grid-column: 1 / -1;
     grid-row: 2;
     width: 100%;
-    height: 36px;
+    height: 34px;
     justify-content: space-between;
     padding: 0 2px;
   }
   .gauge-cell {
-    height: 30px;
-    padding: 0 7px;
+    height: 28px;
+    padding: 0 6px;
     gap: 4px;
   }
   .gauge-num {
@@ -854,7 +872,7 @@ input:focus-visible {
   .hud-bottom {
     left: 8px;
     right: 8px;
-    bottom: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     grid-template-columns: 1fr;
   }
   .hud-bottom-left,
@@ -865,19 +883,176 @@ input:focus-visible {
     width: 100%;
     justify-content: space-between;
     gap: 4px;
-    padding: 5px;
+    padding: 4px;
   }
   .dock-btn {
     flex: 1;
     min-width: 0;
-    height: 50px;
+    height: 48px;
   }
   .floor-inspector {
     top: auto;
-    bottom: 68px;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
     left: 8px;
     right: 8px;
     width: auto;
+    max-height: 46dvh;
+    overflow-y: auto;
+  }
+  .modal-backdrop {
+    align-items: end;
+    padding: 0;
+  }
+  .brass-modal {
+    width: 100%;
+    max-height: 82dvh;
+    border-radius: 16px 16px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .modal-body {
+    padding: 12px 12px 16px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .grouped-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .vip-card {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .toast-banner {
+    top: calc(86px + env(safe-area-inset-top, 0px));
+    max-width: calc(100% - 20px);
+    white-space: normal;
+    text-align: center;
+  }
+  .mobile-zoom-fab {
+    display: inline-flex;
+  }
+}
+
+/* ============================================================================
+   Embedded Iframe Compact Chrome & Mobile Quick Zoom + Onboarding Tutorial
+   ============================================================================ */
+.bunker-viewport.is-embedded .hud-top {
+  top: 8px;
+  left: 8px;
+  right: 8px;
+}
+
+.bunker-viewport.is-embedded .brand-plaque,
+.bunker-viewport.is-embedded .gauge-strip {
+  height: 38px;
+}
+
+.bunker-viewport.is-embedded .hud-bottom {
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+}
+
+.bunker-viewport.is-embedded .dock-btn {
+  height: 46px;
+  min-width: 62px;
+}
+
+.tour-card {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(470px, calc(100% - 20px));
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 38;
+  border-color: #f5ce7d;
+  box-shadow:
+    0 0 0 1px rgba(245, 206, 125, 0.35),
+    0 18px 42px rgba(0, 0, 0, 0.65);
+}
+
+.tour-card.is-top {
+  top: calc(74px + env(safe-area-inset-top, 0px));
+}
+
+.tour-card.is-bottom {
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+.tour-card[hidden] {
+  display: none;
+}
+
+.tour-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tour-title {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: #ffe3a3;
+}
+
+.tour-step-pill {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(217, 164, 78, 0.18);
+  border: 1px solid rgba(245, 206, 125, 0.5);
+  color: #f5ce7d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tour-body {
+  font-size: var(--fs-md);
+  color: var(--ui-text-primary);
+  line-height: 1.55;
+}
+
+.tour-tip {
+  font-size: var(--fs-sm);
+  color: var(--ui-accent-cyan);
+  background: rgba(92, 230, 255, 0.08);
+  border: 1px solid rgba(92, 230, 255, 0.28);
+  border-radius: 7px;
+  padding: 6px 9px;
+}
+
+.tour-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.is-tour-highlight {
+  position: relative;
+  z-index: 36 !important;
+  box-shadow:
+    0 0 0 2px #ffe49c,
+    0 0 0 6px rgba(245, 206, 125, 0.34),
+    0 0 22px rgba(245, 206, 125, 0.72) !important;
+  animation: tourPulse 1.3s ease-in-out infinite;
+}
+
+@keyframes tourPulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px #ffe49c,
+      0 0 0 5px rgba(245, 206, 125, 0.3),
+      0 0 18px rgba(245, 206, 125, 0.65);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px #fff1c2,
+      0 0 0 9px rgba(245, 206, 125, 0.16),
+      0 0 28px rgba(245, 206, 125, 0.92);
   }
 }
 

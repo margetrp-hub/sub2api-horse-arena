@@ -221,6 +221,24 @@ try {
   await page.click("[data-close-modal]");
   await page.waitForTimeout(150);
 
+  // Verify Interactive 5-Step Onboarding Tutorial (step 1 -> step 2 highlight -> finish)
+  await page.click("[data-open-tutorial]");
+  await page.waitForTimeout(250);
+  await page.click("[data-tour-next]");
+  await page.waitForTimeout(250);
+  const tourVisible = await page.locator("[data-tour-card]").isVisible();
+  const tourSlop = await page.evaluate(() => {
+    const txt = document.querySelector("[data-tour-card]")?.textContent || "";
+    const emojiMatches = txt.match(/\p{Extended_Pictographic}/gu) || [];
+    return { emojiCount: emojiMatches.length, hasMiddot: txt.includes("·") };
+  });
+  report.checks.tourVisible = tourVisible;
+  report.checks.tourEmojiCount = tourSlop.emojiCount;
+  report.checks.tourHasMiddot = tourSlop.hasMiddot;
+  await page.screenshot({ path: path.join(outDir, "bunker-qa-tutorial.png") });
+  await page.click("[data-tour-skip]");
+  await page.waitForTimeout(200);
+
   // Verify Ranking + Station Co-op Milestones airdrop claim
   await page.click('[data-dock="ranking"]');
   await page.waitForTimeout(200);
@@ -254,7 +272,7 @@ try {
   await laptop.screenshot({ path: path.join(outDir, "bunker-qa-1280.png") });
   await laptop.close();
 
-  // 3) Mobile 390x844
+  // 3) Mobile 390x844 (verify HUD, bottom-sheet modal, and zero horizontal overflow)
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
   mobile.on("pageerror", (e) => report.errors.push(`mobile pageerror: ${e.message}`));
   mobile.on("console", (m) => {
@@ -264,7 +282,22 @@ try {
   await mobile.waitForTimeout(800);
   report.checks.mobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   await mobile.screenshot({ path: path.join(outDir, "bunker-qa-mobile.png") });
+  await mobile.click('[data-dock="quests"]');
+  await mobile.waitForTimeout(250);
+  report.checks.mobileModalOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  await mobile.screenshot({ path: path.join(outDir, "bunker-qa-mobile-modal.png") });
   await mobile.close();
+
+  // 4) Embedded Iframe Simulation 1040x640 (?embed=1)
+  const embed = await browser.newPage({ viewport: { width: 1040, height: 640 } });
+  embed.on("pageerror", (e) => report.errors.push(`embed pageerror: ${e.message}`));
+  embed.on("console", (m) => {
+    if (m.type() === "error") report.errors.push(`embed console: ${m.text()}`);
+  });
+  await embed.goto(`${baseUrl}&embed=1`, { waitUntil: "networkidle", timeout: 20000 });
+  await embed.waitForTimeout(800);
+  await embed.screenshot({ path: path.join(outDir, "bunker-qa-embed.png") });
+  await embed.close();
 } finally {
   await browser.close();
   await new Promise((r) => server.close(r));
@@ -285,12 +318,16 @@ const failed =
   report.checks.gachaRolls < 1 ||
   !report.checks.hasActiveVip ||
   report.checks.rankingRows !== 10 ||
+  !report.checks.tourVisible ||
+  report.checks.tourEmojiCount > 0 ||
+  report.checks.tourHasMiddot ||
   report.checks.questEmojiCount > 0 ||
   report.checks.questHasMiddot ||
   report.checks.activeExpeditions < 1 ||
   report.checks.seasonXp < 100 ||
   report.checks.achievementsTotal !== 24 ||
-  report.checks.mobileOverflow;
+  report.checks.mobileOverflow ||
+  report.checks.mobileModalOverflow;
 
 if (failed) {
   process.exit(1);

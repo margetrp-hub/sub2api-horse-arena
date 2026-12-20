@@ -173,16 +173,20 @@ export class BunkerCanvas {
   private totalTokens = 1_000_000;
   private overclockMult = 1.0;
 
-  // Smooth vertical Fallout Shelter camera (shows Surface + full B1 + B2 peeking at 1440x900)
+  // Smooth vertical Fallout Shelter camera (edge-to-edge active bunker framing: SHAFT_X..ROOM_X+ROOM_W)
   private zoom = 1.0;
   private targetZoom = 1.0;
-  private camX = WORLD_W / 2;
-  private camY = 440;
-  private targetCamX = WORLD_W / 2;
-  private targetCamY = 440;
+  private camX = 718;
+  private camY = 435;
+  private targetCamX = 718;
+  private targetCamY = 435;
 
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1.0;
   private dragging = false;
   private dragMoved = false;
+  private dragPointerType = "mouse";
   private dragStartX = 0;
   private dragStartY = 0;
   private dragCamStartX = 0;
@@ -275,6 +279,7 @@ export class BunkerCanvas {
     this.canvas.addEventListener("pointerdown", this.onPointerDown);
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerCancel);
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     document.addEventListener("visibilitychange", this.onVisibility);
 
@@ -290,6 +295,7 @@ export class BunkerCanvas {
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerCancel);
     this.canvas.removeEventListener("wheel", this.onWheel);
     document.removeEventListener("visibilitychange", this.onVisibility);
     this.resizeObserver?.disconnect();
@@ -331,20 +337,20 @@ export class BunkerCanvas {
       this.elevatorTargetY = r.elevatorY;
       this.elevatorWait = 4.0;
     }
-    this.targetCamX = WORLD_W / 2;
+    this.targetCamX = 718;
     this.targetCamY = r.y + r.h * 0.5;
     this.clampCamera();
   }
 
   adjustZoom(delta: number): void {
-    this.targetZoom = Math.max(0.75, Math.min(1.85, Number((this.targetZoom + delta).toFixed(2))));
+    this.targetZoom = Math.max(0.68, Math.min(2.0, Number((this.targetZoom + delta).toFixed(2))));
     this.clampCamera();
   }
 
   resetCamera(): void {
     this.targetZoom = 1.0;
-    this.targetCamX = WORLD_W / 2;
-    this.targetCamY = 440;
+    this.targetCamX = 718;
+    this.targetCamY = 435;
     this.clampCamera();
   }
 
@@ -460,7 +466,8 @@ export class BunkerCanvas {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cssW = this.canvas.width / dpr;
     const cssH = this.canvas.height / dpr;
-    const baseScale = cssW < 760 ? Math.max(cssW / 920, 0.50) : cssW / WORLD_W;
+    // Frame active bunker edge-to-edge (SHAFT_X..ROOM_X+ROOM_W = 1260w) so embedded iframes & laptops feel big & crisp!
+    const baseScale = cssW < 760 ? Math.max(cssW / 700, 0.56) : cssW / 1284;
     const scale = baseScale * this.zoom;
     const offsetX = cssW / 2 - this.camX * scale;
     const offsetY = cssH / 2 - this.camY * scale;
@@ -480,11 +487,14 @@ export class BunkerCanvas {
     const halfW = t.cssW / (2 * t.scale);
     const halfH = t.cssH / (2 * t.scale);
     const maxY = this.maxVisibleWorldY();
+    const minWorldX = SHAFT_X - 18;
+    const maxWorldX = ROOM_X + ROOM_W + 18;
+    const activeW = maxWorldX - minWorldX;
 
-    if (halfW * 2 >= WORLD_W) {
-      this.targetCamX = WORLD_W / 2;
+    if (halfW * 2 >= activeW) {
+      this.targetCamX = (minWorldX + maxWorldX) / 2;
     } else {
-      this.targetCamX = Math.max(halfW, Math.min(WORLD_W - halfW, this.targetCamX));
+      this.targetCamX = Math.max(minWorldX + halfW, Math.min(maxWorldX - halfW, this.targetCamX));
     }
 
     if (halfH * 2 >= maxY) {
@@ -495,8 +505,18 @@ export class BunkerCanvas {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.activePointers.size === 2) {
+      const pts = [...this.activePointers.values()];
+      this.pinchStartDist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      this.pinchStartZoom = this.targetZoom;
+      this.dragMoved = true;
+      this.dragging = false;
+      return;
+    }
     this.dragging = true;
     this.dragMoved = false;
+    this.dragPointerType = e.pointerType || "mouse";
     this.dragStartX = e.clientX;
     this.dragStartY = e.clientY;
     this.dragCamStartX = this.targetCamX;
@@ -504,11 +524,23 @@ export class BunkerCanvas {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (this.activePointers.size === 2 && this.pinchStartDist > 0) {
+      const pts = [...this.activePointers.values()];
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const nextZoom = this.pinchStartZoom * (dist / this.pinchStartDist);
+      this.targetZoom = Math.max(0.68, Math.min(2.0, Number(nextZoom.toFixed(2))));
+      this.clampCamera();
+      return;
+    }
     const world = this.screenToWorld(e.clientX, e.clientY);
     if (this.dragging) {
       const dx = e.clientX - this.dragStartX;
       const dy = e.clientY - this.dragStartY;
-      if (Math.hypot(dx, dy) > 5) this.dragMoved = true;
+      const tapThreshold = this.dragPointerType === "touch" ? 11 : 5;
+      if (Math.hypot(dx, dy) > tapThreshold) this.dragMoved = true;
       const t = this.getTransform();
       this.targetCamX = this.dragCamStartX - dx / t.scale;
       this.targetCamY = this.dragCamStartY - dy / t.scale;
@@ -540,7 +572,15 @@ export class BunkerCanvas {
     this.canvas.style.cursor = hit ? "pointer" : "grab";
   };
 
+  private onPointerCancel = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) this.pinchStartDist = 0;
+    if (this.activePointers.size === 0) this.dragging = false;
+  };
+
   private onPointerUp = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) this.pinchStartDist = 0;
     if (!this.dragging) return;
     this.dragging = false;
     this.canvas.style.cursor = "grab";
