@@ -1,0 +1,35 @@
+services:
+  game-web:
+    build:
+      context: .
+      target: web
+      args:
+        GAME_BASE_PATH: ${GAME_BASE_PATH:-/}
+    ports:
+      - "${GAME_BIND:-127.0.0.1}:${GAME_PORT:-8098}:80"
+    environment:
+      USAGE_SOURCE: ${USAGE_SOURCE:-sub2api}
+      BRAND_EMBLEM: ${BRAND_EMBLEM:-OH!}
+      BRAND_TITLE: ${BRAND_TITLE:-薅乐马算力地堡}
+      BRAND_POINTS_LABEL: ${BRAND_POINTS_LABEL:-积分}
+    depends_on:
+      - game-api
+    restart: unless-stopped
+
+  game-api:
+    build:
+      context: .
+      target: api
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8788
+      GAME_DATA_DIR: /data
+    volumes:
+      - haolema-data:/data
+    restart: unless-stopped
+
+volumes:
+  haolema-data:

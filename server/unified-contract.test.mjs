@@ -445,3 +445,35 @@ test("anti-avalanche pacing: brand-new player on 17.48B live server cannot sweep
   assert.equal(endDay1.bunker.prestige.canAscend, false);
   assert.equal(endDay1.bunker.deepestCode, "B3");
 });
+
+test("API top-model mapping drives favorite AI squad affinity (+50% points & 2x bond)", async () => {
+  const { mapModelToSquadVip, buildRankingSnapshot } = await import("./normalize.mjs");
+  assert.equal(mapModelToSquadVip("claude-sonnet-4-5")?.vipId, "cmei");
+  assert.equal(mapModelToSquadVip("gemini-2.5-pro")?.vipId, "gmei");
+  assert.equal(mapModelToSquadVip("deepseek-r1")?.vipId, "dafeiyu");
+  assert.equal(mapModelToSquadVip("gpt-5")?.vipId, "hajimi");
+  assert.equal(mapModelToSquadVip("kimi-k2")?.vipId, "kmei");
+  assert.equal(mapModelToSquadVip("doubao-1.5-pro")?.vipId, "doubao");
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const snap = buildRankingSnapshot({
+    rows: [
+      { userId: 88, username: "alice", modelName: "claude-sonnet-4", createdAt: nowSec - 10, tokenUsed: 5_000_000, count: 40 },
+      { userId: 88, username: "alice", modelName: "gpt-5", createdAt: nowSec - 20, tokenUsed: 1_000_000, count: 10 },
+    ],
+    currentUser: { id: 88, name: "alice" },
+    source: "sub2api",
+  });
+  assert.equal(snap.current_user.top_model, "claude-sonnet-4");
+  assert.equal(snap.current_user.favorite_vip_id, "cmei");
+  assert.equal(snap.station_favorite_vip_id, "cmei");
+
+  const store = createEngagementStore();
+  const base = store.greetAiVip("u:88a", "cmei", false, "普通堡主", new Date(), false);
+  const fav = store.greetAiVip("u:88b", "cmei", false, "主力模型堡主", new Date(), true);
+  assert.equal(fav.favoriteMatch, true);
+  assert.ok(fav.awardedPoints > base.awardedPoints);
+  const baseAff = base.engagement.bunker.vips.find((v) => v.id === "cmei").affinityXp;
+  const favAff = fav.engagement.bunker.vips.find((v) => v.id === "cmei").affinityXp;
+  assert.equal(favAff - baseAff, 20);
+});

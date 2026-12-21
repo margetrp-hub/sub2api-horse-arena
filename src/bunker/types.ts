@@ -497,12 +497,21 @@ export interface BunkerPlayer {
   self: boolean;
 }
 
+export interface BrandRuntimeConfig {
+  emblem: string;
+  title: string;
+  pointsLabel: string;
+}
+
 export interface BunkerRankingSnapshot {
   period: RankingPeriod;
   source: GatewayMode;
   live: boolean;
   totalTokens: number;
   personalTokens: number;
+  personalTopModel?: string;
+  favoriteVipId?: string;
+  favoriteModelFamily?: string;
   activeUsers: number;
   top10ThresholdTokens: number;
   generatedAt: string;

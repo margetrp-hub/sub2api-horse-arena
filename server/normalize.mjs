@@ -249,7 +249,21 @@ export function funWorkLabel(key, nowSeconds = Math.floor(Date.now() / 1000)) {
   return FUN_WORK_LABELS[(hash >>> 0) % FUN_WORK_LABELS.length];
 }
 
-function mostUsedModel(aggregate, nowSeconds) {
+export function mapModelToSquadVip(modelName) {
+  const m = String(modelName ?? "").trim().toLowerCase();
+  if (!m) return null;
+  if (/claude|anthropic|sonnet|opus|haiku/.test(m)) return { vipId: "cmei", familyLabel: "Claude" };
+  if (/gemini|gemma|imagen|veo/.test(m)) return { vipId: "gmei", familyLabel: "Gemini" };
+  if (/deepseek/.test(m)) return { vipId: "dafeiyu", familyLabel: "DeepSeek" };
+  if (/gpt|openai|\bo1\b|\bo3\b|\bo4\b|codex|chatgpt/.test(m)) return { vipId: "hajimi", familyLabel: "OpenAI GPT" };
+  if (/kimi|moonshot|qwen|qwq|glm|zhipu/.test(m)) return { vipId: "kmei", familyLabel: "Kimi / Qwen" };
+  if (/doubao|skylark|ark|bytedance|seed/.test(m)) return { vipId: "doubao", familyLabel: "豆包" };
+  if (/minimax|abab|baichuan|hunyuan|step-/.test(m)) return { vipId: "xiaoman", familyLabel: "MiniMax" };
+  if (/grok|llama|mistral|mixtral|cohere|command/.test(m)) return { vipId: "luna-lab", familyLabel: "Grok / Llama" };
+  return null;
+}
+
+function rawMostUsedModel(aggregate) {
   let winner = "";
   let winnerTokens = -1;
   for (const [model, tokens] of aggregate.models) {
@@ -258,6 +272,11 @@ function mostUsedModel(aggregate, nowSeconds) {
       winnerTokens = tokens;
     }
   }
+  return winner;
+}
+
+function mostUsedModel(aggregate, nowSeconds) {
+  const winner = rawMostUsedModel(aggregate);
   if (winner) return winner;
   return funWorkLabel(aggregate.key, nowSeconds);
 }
@@ -333,6 +352,8 @@ export function buildRankingSnapshot({
     const periodStart = finiteNumber(start, nowSeconds - PERIOD_DAYS[normalizePeriod(period)] * DAY_SECONDS);
     const elapsed = Math.max(60, nowSeconds - Math.max(periodStart, aggregate.firstSeen));
     const model = mostUsedModel(aggregate, nowSeconds);
+    const rawModel = rawMostUsedModel(aggregate);
+    const fav = mapModelToSquadVip(rawModel);
     return {
       rank: index + 1,
       user_id: aggregate.userId,
@@ -345,6 +366,9 @@ export function buildRankingSnapshot({
       rate_tokens_per_second: Math.round(aggregate.tokens / elapsed),
       last_seen: aggregate.lastSeen,
       model,
+      top_model: rawModel,
+      favorite_vip_id: fav?.vipId ?? "",
+      favorite_model_family: fav?.familyLabel ?? "",
       screen: screenForModel(model, index),
       mode: classifyMode(aggregate, nowSeconds),
       history_tokens: dayHistory(historyAggregate, nowSeconds, timezoneOffsetMinutes),
@@ -374,6 +398,22 @@ export function buildRankingSnapshot({
           in_top: false,
         };
 
+  const stationModelTotals = new Map();
+  for (const agg of current.values()) {
+    for (const [mName, mTokens] of agg.models) {
+      stationModelTotals.set(mName, (stationModelTotals.get(mName) ?? 0) + mTokens);
+    }
+  }
+  let stationTopModel = "";
+  let stationTopTokens = -1;
+  for (const [mName, mTokens] of stationModelTotals) {
+    if (mTokens > stationTopTokens) {
+      stationTopModel = mName;
+      stationTopTokens = mTokens;
+    }
+  }
+  const stationFav = mapModelToSquadVip(stationTopModel);
+
   return {
     period: normalizePeriod(period),
     source,
@@ -381,6 +421,9 @@ export function buildRankingSnapshot({
     window: { start, end },
     total_tokens: totalTokens,
     active_top_users: activeUsers,
+    station_top_model: stationTopModel,
+    station_favorite_vip_id: stationFav?.vipId ?? "",
+    station_favorite_family: stationFav?.familyLabel ?? "",
     current_user: currentUserRow,
     users: sorted.map(serializeAggregate),
   };

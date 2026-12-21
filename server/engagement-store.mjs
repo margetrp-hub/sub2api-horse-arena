@@ -1946,7 +1946,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     return { count, spentPoints, spentTickets, rewards, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
 
-  function greetAiVip(userKey, vipId, useInvite = false, displayName = "", now = new Date()) {
+  function greetAiVip(userKey, vipId, useInvite = false, displayName = "", now = new Date(), isFavoriteModel = false) {
     const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
     if (!def) throw httpError("未知 AI 天团访客", "unknown_vip");
     const day = shanghaiDayKey(now);
@@ -1962,12 +1962,13 @@ export function createEngagementStore({ filePath = "" } = {}) {
       daily.randomVipGreets = Number(daily.randomVipGreets || 0) + 1;
     }
     const metrics = computeBunkerMetrics(user.bunker, now.getTime());
-    const mult = 1 + Number(metrics._bonuses.vipBonusPct || 0) / 100;
+    const favMult = isFavoriteModel ? 1.5 : 1.0;
+    const mult = (1 + Number(metrics._bonuses.vipBonusPct || 0) / 100) * favMult;
     const pts = Math.round(def.rewardPoints * mult);
     addPoints(user, pts);
-    addSeasonXp(user, 25);
+    addSeasonXp(user, isFavoriteModel ? 35 : 25);
     user.bunker.vipsMet[def.id] = Number(user.bunker.vipsMet[def.id] || 0) + 1;
-    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + 20;
+    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + (isFavoriteModel ? 40 : 20);
     user.bunker.stats.vipsTotal += 1;
 
     let extra = "";
@@ -1989,8 +1990,11 @@ export function createEngagementStore({ filePath = "" } = {}) {
       user.bunker.activeVipBuffUntil = now.getTime() + 10 * 60 * 1000;
       extra = `全堡产速 +${buffedPct}%（10 分钟）`;
     }
+    if (isFavoriteModel) {
+      extra = extra ? `${extra}，主力模型双倍羁绊` : "主力模型共鸣 +50% 积分与双倍羁绊";
+    }
     persist();
-    return { vipId: def.id, name: def.name, awardedPoints: pts, extra, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+    return { vipId: def.id, name: def.name, awardedPoints: pts, extra, favoriteMatch: Boolean(isFavoriteModel), balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
 
   function claimStationMilestone(userKey, tierId, stationTokens = 0, displayName = "", now = new Date()) {

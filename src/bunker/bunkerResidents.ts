@@ -490,7 +490,7 @@ export class BunkerResidentManager {
     ctx.restore();
   }
 
-  drawActiveVip(ctx: CanvasRenderingContext2D, tick: number): void {
+  drawActiveVip(ctx: CanvasRenderingContext2D, tick: number, isFavoriteModel = false): void {
     const v = this.activeVip;
     if (!v || !this.vipSet) return;
 
@@ -502,14 +502,22 @@ export class BunkerResidentManager {
     ctx.save();
     ctx.translate(v.x, v.y);
 
-    // Pulsing VIP spotlight ring on floor
+    // Pulsing VIP spotlight ring on floor (double golden halo when matched with player's top API model!)
     const pulse = 0.35 + 0.25 * Math.sin(tick * 4.5);
-    ctx.strokeStyle = v.vip.accentColor;
+    ctx.strokeStyle = isFavoriteModel ? "#ffd866" : v.vip.accentColor;
     ctx.globalAlpha = pulse;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = isFavoriteModel ? 2.8 : 2.2;
     ctx.beginPath();
     ctx.ellipse(0, 1, 42, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
+    if (isFavoriteModel) {
+      ctx.strokeStyle = v.vip.accentColor;
+      ctx.globalAlpha = pulse * 0.72;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 52, 13, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.globalAlpha = 1;
 
     const flipX: 1 | -1 = v.phase === "visiting" ? 1 : v.facing;
@@ -532,8 +540,8 @@ export class BunkerResidentManager {
 
     if (v.phase !== "leaving") {
       const topY = -VIP_DRAW_H - 46 + Math.sin(tick * 3.2) * 2.5;
-      const line1 = `AI 天团来访  ${v.vip.name}`;
-      const line2 = `点击接待领取奖励`;
+      const line1 = isFavoriteModel ? `主力模型共鸣  ${v.vip.name}` : `AI 天团来访  ${v.vip.name}`;
+      const line2 = isFavoriteModel ? `点击接待 积分 +50% 双倍羁绊` : `点击接待领取奖励`;
       ctx.font = "600 12px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
       const w1 = ctx.measureText(line1).width;
       ctx.font = "500 11px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
@@ -545,13 +553,13 @@ export class BunkerResidentManager {
       ctx.beginPath();
       ctx.roundRect(-bw / 2, topY, bw, bh, 8);
       ctx.fill();
-      ctx.strokeStyle = v.vip.accentColor;
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = isFavoriteModel ? "#ffd866" : v.vip.accentColor;
+      ctx.lineWidth = isFavoriteModel ? 2 : 1.6;
       ctx.stroke();
 
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = v.vip.accentColor;
+      ctx.fillStyle = isFavoriteModel ? "#ffe48f" : v.vip.accentColor;
       ctx.font = "600 12px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
       ctx.fillText(line1, 0, topY + 14);
       ctx.fillStyle = "#faecd0";

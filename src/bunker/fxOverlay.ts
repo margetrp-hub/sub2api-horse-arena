@@ -34,7 +34,7 @@ function ensureOverlayHost(root: HTMLElement): HTMLElement {
   return host;
 }
 
-const RIPPLE_SELECTOR = ".action-btn, .collect-btn, .dock-btn, .square-btn, .fever-hud-btn, .zoom-btn, .spring-seg-btn, .gauge-cell";
+const RIPPLE_SELECTOR = ".action-btn, .collect-btn, .dock-btn, .square-btn, .fever-hud-btn, .zoom-btn, .spring-seg-btn, .gauge-cell, .alchemy-pill";
 
 /**
  * Delegated tactile point-of-click ripple system.

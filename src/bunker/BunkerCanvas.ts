@@ -144,6 +144,7 @@ export interface BunkerCanvasCallbacks {
   onTriggerEvent: (kind: BunkerEventKind, x: number, y: number) => void;
   onClickBoss: (hits: number) => void;
   onClickGacha: () => void;
+  onClickWonder?: () => void;
   onGreetVip: (vipId: string, fromInvite: boolean, x: number, y: number) => void;
   onElevatorArrive?: () => void;
 }
@@ -188,7 +189,13 @@ type RoomKey =
   | "b3_t3"
   | "deep"
   | "deep_t2"
-  | "deep_t3";
+  | "deep_t3"
+  | "b5"
+  | "b6"
+  | "b7"
+  | "b8"
+  | "b9"
+  | "b10";
 
 function assetUrl(rel: string): string {
   const base = (import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/");
@@ -242,10 +249,13 @@ export class BunkerCanvas {
   private totalTokens = 1_000_000;
   private overclockMult = 1.0;
   private advisorVipId = "";
+  private favoriteVipId = "";
+  private wonderProgress = 0;
   private feverActive = false;
   private isVisiting = false;
   private nightOwlActive = false;
   private synergies: CrewSynergyState[] = [];
+  private supplyPulses: Array<{ floorId: UndergroundFloorId; x: number; life: number }> = [];
 
   // Smooth vertical Fallout Shelter camera (edge-to-edge active bunker framing: SHAFT_X..ROOM_X+ROOM_W)
   private zoom = 1.0;
@@ -328,6 +338,12 @@ export class BunkerCanvas {
       ["b3_t3", "bunker-aaa/room-b3-t3.webp"],
       ["deep_t2", "bunker-aaa/room-deep-t2.webp"],
       ["deep_t3", "bunker-aaa/room-deep-t3.webp"],
+      ["b5", "bunker-aaa/room-b5.webp"],
+      ["b6", "bunker-aaa/room-b6.webp"],
+      ["b7", "bunker-aaa/room-b7.webp"],
+      ["b8", "bunker-aaa/room-b8.webp"],
+      ["b9", "bunker-aaa/room-b9.webp"],
+      ["b10", "bunker-aaa/room-b10.webp"],
     ];
 
     const loadRoom = async ([k, rel]: [RoomKey, string]) => {
@@ -417,6 +433,8 @@ export class BunkerCanvas {
     overclockMult: number,
     extra?: {
       advisorVipId?: string;
+      favoriteVipId?: string;
+      wonderProgress?: number;
       feverActive?: boolean;
       synergies?: CrewSynergyState[];
       isVisiting?: boolean;
@@ -429,6 +447,8 @@ export class BunkerCanvas {
     this.totalTokens = totalTokens;
     this.overclockMult = overclockMult;
     this.advisorVipId = extra?.advisorVipId ?? "";
+    this.favoriteVipId = extra?.favoriteVipId ?? "";
+    this.wonderProgress = Math.max(0, Number(extra?.wonderProgress ?? 0));
     this.feverActive = Boolean(extra?.feverActive);
     this.synergies = extra?.synergies ?? [];
     this.isVisiting = Boolean(extra?.isVisiting);
@@ -602,6 +622,7 @@ export class BunkerCanvas {
     ready: boolean;
     modularReady: boolean;
     evolutionReady: boolean;
+    bespokeDeepReady: boolean;
     residentCount: number;
     hasActiveVip: boolean;
     activeVipName: string;
@@ -620,10 +641,19 @@ export class BunkerCanvas {
         this.rooms.deep_t2 &&
         this.rooms.deep_t3,
     );
+    const bespokeDeepReady = Boolean(
+      this.rooms.b5 &&
+        this.rooms.b6 &&
+        this.rooms.b7 &&
+        this.rooms.b8 &&
+        this.rooms.b9 &&
+        this.rooms.b10,
+    );
     return {
       ready: this.ready,
       modularReady: this.ready && this.residents.hasAtlases() && Boolean(this.elevatorCageImg),
       evolutionReady,
+      bespokeDeepReady,
       residentCount: this.residents.list.length,
       hasActiveVip: Boolean(this.residents.activeVip),
       activeVipName: this.residents.activeVip?.vip.name ?? "",
@@ -784,6 +814,10 @@ export class BunkerCanvas {
       this.canvas.style.cursor = "pointer";
       return;
     }
+    if (!this.isVisiting && world.x >= 700 && world.x <= 825 && world.y >= 10 && world.y <= SURFACE_H - 18) {
+      this.canvas.style.cursor = "pointer";
+      return;
+    }
     for (const ev of this.events) {
       if (Math.hypot(world.x - ev.x, world.y - ev.y) <= 42) {
         this.canvas.style.cursor = "pointer";
@@ -859,6 +893,12 @@ export class BunkerCanvas {
       }
     }
 
+    // 4b. Surface Server-Wide Wonder Beacon Tower click!
+    if (!this.isVisiting && world.x >= 700 && world.x <= 825 && world.y >= 10 && world.y <= SURFACE_H - 18) {
+      this.callbacks.onClickWonder?.();
+      return;
+    }
+
     // 5. Floor selection
     for (const id of ALL_FLOORS) {
       const r = FLOOR_RECTS[id];
@@ -925,6 +965,12 @@ export class BunkerCanvas {
         this.elevatorBounceVel = Math.sign(this.elevatorVel || 1) * 32;
         this.elevatorWasMoving = false;
         this.callbacks.onElevatorArrive?.();
+        const arrivedFloor = UNDERGROUND_FLOORS.find(
+          (fid) => this.isFloorUnlocked(fid) && Math.abs(FLOOR_RECTS[fid].elevatorY - this.elevatorY) < 28,
+        );
+        if (arrivedFloor && this.supplyPulses.length < 4) {
+          this.supplyPulses.push({ floorId: arrivedFloor, x: ROOM_X + 12, life: 1.0 });
+        }
       }
       this.elevatorVel *= Math.max(0, 1 - dt * 10);
       this.elevatorWait -= dt;
@@ -943,6 +989,13 @@ export class BunkerCanvas {
     if (Math.abs(this.elevatorBounce) < 0.04 && Math.abs(this.elevatorBounceVel) < 0.1) {
       this.elevatorBounce = 0;
       this.elevatorBounceVel = 0;
+    }
+
+    for (let i = this.supplyPulses.length - 1; i >= 0; i -= 1) {
+      const sp = this.supplyPulses[i];
+      sp.x += dt * 118;
+      sp.life -= dt * 0.85;
+      if (sp.life <= 0) this.supplyPulses.splice(i, 1);
     }
 
     // Micro camera shake decay & damped spring zoom punch
@@ -1362,6 +1415,35 @@ export class BunkerCanvas {
           ctx.fillRect(railX, by + 3, 4, 2);
         }
       }
+
+      // Live Station API Traffic Token Data Rain inside elevator shaft (scales cleanly with real token flow)
+      const rainCount = Math.max(8, Math.min(20, Math.round(8 + Math.log10(Math.max(10_000, this.totalTokens)) * 1.15)));
+      const shaftSpan = Math.max(400, maxWorldY - SURFACE_H);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let k = 0; k < rainCount; k += 1) {
+        const laneX = SHAFT_X + 20 + ((k * 19) % (SHAFT_W - 40));
+        const speed = 82 + (k % 4) * 34 + (this.feverActive ? 55 : 0);
+        const dir = k % 3 === 0 ? -1 : 1;
+        const rawY = ((this.tick * speed * dir + k * 131) % shaftSpan + shaftSpan) % shaftSpan;
+        const py = SURFACE_H + rawY;
+        const len = 24 + (k % 3) * 14;
+        const isCyan = k % 2 === 0;
+        const rg = ctx.createLinearGradient(laneX, py - len * dir, laneX, py);
+        rg.addColorStop(0, "rgba(0, 0, 0, 0)");
+        rg.addColorStop(1, isCyan ? "rgba(104, 238, 255, 0.72)" : "rgba(255, 214, 120, 0.68)");
+        ctx.strokeStyle = rg;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(laneX, py - len * dir);
+        ctx.lineTo(laneX, py);
+        ctx.stroke();
+        ctx.fillStyle = isCyan ? "rgba(184, 250, 255, 0.88)" : "rgba(255, 240, 192, 0.86)";
+        ctx.beginPath();
+        ctx.arc(laneX, py, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
       ctx.restore();
     } else {
       ctx.fillStyle = "#161412";
@@ -1506,10 +1588,31 @@ export class BunkerCanvas {
       ctx.drawImage(surfImg, 0, 0, WORLD_W, SURFACE_H);
     }
 
-    // Real-time Evening / Late-Night Starry Neon Veil (19:00 - 05:59 local time)
+    // Real-time 4-Phase Day-Night Atmospheric Sky (Dawn / Day / Dusk / Starry Night)
     const hour = new Date().getHours();
-    const isNightSky = this.nightOwlActive || hour >= 19 || hour < 6;
-    if (isNightSky) {
+    const isNightSky = this.nightOwlActive || hour >= 20 || hour < 6;
+    const isDawn = !isNightSky && hour >= 6 && hour < 9;
+    const isDusk = !isNightSky && hour >= 17 && hour < 20;
+
+    if (isDawn) {
+      ctx.save();
+      const dawnGrad = ctx.createLinearGradient(0, 0, 0, SURFACE_H);
+      dawnGrad.addColorStop(0, "rgba(255, 168, 118, 0.24)");
+      dawnGrad.addColorStop(0.6, "rgba(245, 206, 140, 0.12)");
+      dawnGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = dawnGrad;
+      ctx.fillRect(0, 0, WORLD_W, SURFACE_H);
+      ctx.restore();
+    } else if (isDusk) {
+      ctx.save();
+      const duskGrad = ctx.createLinearGradient(0, 0, 0, SURFACE_H);
+      duskGrad.addColorStop(0, "rgba(88, 42, 74, 0.34)");
+      duskGrad.addColorStop(0.55, "rgba(228, 126, 62, 0.20)");
+      duskGrad.addColorStop(1, "rgba(24, 14, 10, 0.08)");
+      ctx.fillStyle = duskGrad;
+      ctx.fillRect(0, 0, WORLD_W, SURFACE_H);
+      ctx.restore();
+    } else if (isNightSky) {
       ctx.save();
       const nightGrad = ctx.createLinearGradient(0, 0, 0, SURFACE_H);
       nightGrad.addColorStop(0, "rgba(10, 16, 36, 0.56)");
@@ -1541,6 +1644,9 @@ export class BunkerCanvas {
       ctx.restore();
     }
 
+    // Physical Server-Wide Weekly Wonder Beacon Tower on Surface Left Skyline (x: 345, clickable!)
+    this.drawSurfaceWonderTower(ctx);
+
     // Preserve native UE5 "OH! 薅乐马" glowing roof sign and layer subtle live overclock light halo only
     const surfLv = this.getFloor("surface")?.level ?? 1;
     if (this.overclockMult >= 1.25 || surfLv >= 3 || this.feverActive) {
@@ -1567,17 +1673,173 @@ export class BunkerCanvas {
     }
   }
 
-  private resolveRoomImage(id: UndergroundFloorId, baseTheme: "b1" | "b2" | "b3" | "deep", level: number): HTMLImageElement | undefined {
+  private drawSurfaceWonderTower(ctx: CanvasRenderingContext2D): void {
+    const p = this.wonderProgress;
+    const stage = p >= 40000 ? 4 : p >= 18000 ? 3 : p >= 7500 ? 2 : p >= 2500 ? 1 : 0;
+    const cx = 762;
+    const baseY = SURFACE_H - 36;
+    const pulse = 0.65 + 0.35 * Math.sin(this.tick * 3.1);
+
+    ctx.save();
+    // Heavy riveted obsidian-brass foundation pad well above B1 ceiling girder
+    ctx.fillStyle = "#261c14";
+    ctx.strokeStyle = "#d9a44e";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - 46, baseY - 12, 92, 12, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Stage 0+: Survey gantry frame & amber/cyan site beacons
+    for (const dx of [-36, 36]) {
+      ctx.fillStyle = "#3d2c1f";
+      ctx.fillRect(cx + dx - 3, baseY - 30, 6, 18);
+      ctx.fillStyle = stage >= 1 ? "#5ce6ff" : "#ffd866";
+      ctx.beginPath();
+      ctx.arc(cx + dx, baseY - 32, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (stage === 0) {
+      // Holographic brass tripod blueprint preview at Stage 0
+      ctx.strokeStyle = "rgba(245, 206, 125, 0.72)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 22, baseY - 12);
+      ctx.lineTo(cx, baseY - 52);
+      ctx.lineTo(cx + 22, baseY - 12);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(92, 230, 255, ${0.45 + 0.35 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(cx, baseY - 54, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Stage 1+: Riveted brass lattice base tower
+    if (stage >= 1) {
+      const h1 = 44;
+      const g1 = ctx.createLinearGradient(cx - 26, 0, cx + 26, 0);
+      g1.addColorStop(0, "#35261a");
+      g1.addColorStop(0.5, "#78572e");
+      g1.addColorStop(1, "#261b12");
+      ctx.fillStyle = g1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 28, baseY - 12);
+      ctx.lineTo(cx - 18, baseY - 12 - h1);
+      ctx.lineTo(cx + 18, baseY - 12 - h1);
+      ctx.lineTo(cx + 28, baseY - 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(245, 206, 125, 0.65)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Diagonal brass cross-bracing
+      ctx.beginPath();
+      ctx.moveTo(cx - 24, baseY - 16);
+      ctx.lineTo(cx + 18, baseY - 12 - h1 + 4);
+      ctx.moveTo(cx + 24, baseY - 16);
+      ctx.lineTo(cx - 18, baseY - 12 - h1 + 4);
+      ctx.stroke();
+    }
+
+    // Stage 2+: Twin luminous plasma conduit mid-spire
+    if (stage >= 2) {
+      const yBot = baseY - 56;
+      const yTop = baseY - 102;
+      ctx.fillStyle = "#2b2018";
+      ctx.fillRect(cx - 14, yTop, 28, yBot - yTop);
+      ctx.strokeStyle = "#e8b55c";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx - 14, yTop, 28, yBot - yTop);
+      // Glowing cyan core tube
+      ctx.fillStyle = `rgba(92, 230, 255, ${0.5 + 0.35 * pulse})`;
+      ctx.fillRect(cx - 4, yTop + 4, 8, yBot - yTop - 8);
+      // Horizontal collector rings
+      for (let ry = yTop + 10; ry < yBot - 4; ry += 12) {
+        ctx.fillStyle = "#d9a44e";
+        ctx.fillRect(cx - 17, ry, 34, 2.5);
+      }
+    }
+
+    // Stage 3+: Rotating brass-cyan gyroscopic crown ring
+    if (stage >= 3) {
+      const cy = baseY - 118;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const glow = ctx.createRadialGradient(cx, cy, 3, cx, cy, 36);
+      glow.addColorStop(0, `rgba(126, 238, 255, ${0.52 * pulse})`);
+      glow.addColorStop(0.5, `rgba(245, 206, 125, ${0.28 * pulse})`);
+      glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = "#ffe296";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 24, 9, Math.sin(this.tick * 1.4) * 0.28, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "#7eeeff";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 18, 15, -Math.cos(this.tick * 1.8) * 0.35, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#fff6d6";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Stage 4: Full Interstellar Skyward Compute Beacon Beam!
+    if (stage >= 4) {
+      const cy = baseY - 118;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const beam = ctx.createLinearGradient(0, cy, 0, 0);
+      beam.addColorStop(0, `rgba(126, 238, 255, ${0.65 * pulse})`);
+      beam.addColorStop(0.5, `rgba(255, 224, 130, ${0.35 * pulse})`);
+      beam.addColorStop(1, "rgba(92, 230, 255, 0)");
+      ctx.fillStyle = beam;
+      ctx.fillRect(cx - 7, 0, 14, cy);
+      ctx.restore();
+    }
+
+    // Crisp compact architectural badge positioned cleanly ABOVE B1 girder
+    const label = stage === 0 ? "奇观工地" : `星际奇观 S${stage}/4`;
+    ctx.font = "600 10px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+    const lw = ctx.measureText(label).width + 14;
+    ctx.fillStyle = "rgba(22, 15, 10, 0.92)";
+    ctx.beginPath();
+    ctx.roundRect(cx - lw / 2, baseY - 3, lw, 16, 4);
+    ctx.fill();
+    ctx.strokeStyle = stage >= 3 ? "#7eeeff" : "rgba(232, 181, 92, 0.72)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = stage >= 3 ? "#c9f8ff" : "#ffe4a0";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, cx, baseY + 5);
+    ctx.restore();
+  }
+
+  private resolveRoomImage(id: UndergroundFloorId, baseTheme: "b1" | "b2" | "b3" | "deep", level: number): { img?: HTMLImageElement; dedicated: boolean } {
+    const dedicatedImg = (id === "b5" || id === "b6" || id === "b7" || id === "b8" || id === "b9" || id === "b10")
+      ? this.rooms[id]
+      : undefined;
+    if (dedicatedImg) {
+      return { img: dedicatedImg, dedicated: true };
+    }
     const tier = getFloorVisualTier(id, level);
     if (tier === 3) {
       const k3 = `${baseTheme}_t3` as RoomKey;
-      if (this.rooms[k3]) return this.rooms[k3];
+      if (this.rooms[k3]) return { img: this.rooms[k3], dedicated: false };
     }
     if (tier >= 2) {
       const k2 = `${baseTheme}_t2` as RoomKey;
-      if (this.rooms[k2]) return this.rooms[k2];
+      if (this.rooms[k2]) return { img: this.rooms[k2], dedicated: false };
     }
-    return this.rooms[baseTheme] ?? this.rooms.b1;
+    return { img: this.rooms[baseTheme] ?? this.rooms.b1, dedicated: false };
   }
 
   private drawModularFloor(ctx: CanvasRenderingContext2D, id: UndergroundFloorId, r: FloorRect): void {
@@ -1621,14 +1883,14 @@ export class BunkerCanvas {
       ctx.fill();
     }
 
-    // 2. Native UE5 Lumen Multi-Tier Furnished Room Bay (T1 Lv.1-4 -> T2 Lv.5-9 -> T3 Lv.10+)
-    const roomImg = this.resolveRoomImage(id, baseTheme, level);
-    if (roomImg) {
-      ctx.drawImage(roomImg, r.x, r.y, r.w, r.h);
+    // 2. Native UE5 Lumen Multi-Tier Furnished Room Bay (B1-B4 T1/T2/T3 + B5-B10 Bespoke Rooms!)
+    const resolved = this.resolveRoomImage(id, baseTheme, level);
+    if (resolved.img) {
+      ctx.drawImage(resolved.img, r.x, r.y, r.w, r.h);
     }
 
-    // Optional per-stratum depth atmosphere color tint (differentiates B5..B10 cleanly)
-    if (floor?.tint) {
+    // Apply fallback color tint ONLY when a B5-B10 floor is using shared theme fallback
+    if (floor?.tint && !resolved.dedicated) {
       ctx.fillStyle = floor.tint;
       ctx.fillRect(r.x, r.y, r.w, r.h);
     }
@@ -1682,9 +1944,27 @@ export class BunkerCanvas {
     }
     this.residents.drawSynergyBanter(ctx, id, this.synergies, this.tick);
 
+    // 4b. Elevator arrival glowing Token Supply Crate pulse sliding into the floor
+    for (const sp of this.supplyPulses) {
+      if (sp.floorId !== id) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, sp.life));
+      const py = r.baselineY - 12;
+      ctx.fillStyle = "#3a2717";
+      ctx.strokeStyle = "#f5ce7d";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(sp.x - 10, py - 8, 20, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#7eeeff";
+      ctx.fillRect(sp.x - 5, py - 3, 10, 4);
+      ctx.restore();
+    }
+
     // 5. Active Official AI Squad VIP visiting this floor!
     if (this.residents.activeVip && this.residents.activeVip.floorId === id) {
-      this.residents.drawActiveVip(ctx, this.tick);
+      this.residents.drawActiveVip(ctx, this.tick, this.residents.activeVip.vip.id === this.favoriteVipId);
     }
 
     // 5b. 2x Fever Golden Overdrive room rim shimmer!

@@ -250,6 +250,20 @@ export function seasonRewardForLevel(level: number) {
   return { level: lv, points, tickets, invites, starCores, summary: parts.join(" + ") };
 }
 
+export function mapModelToSquadVip(modelName: string): { vipId: string; familyLabel: string } | null {
+  const m = String(modelName || "").trim().toLowerCase();
+  if (!m) return null;
+  if (/claude|anthropic|sonnet|opus|haiku/.test(m)) return { vipId: "cmei", familyLabel: "Claude" };
+  if (/gemini|gemma|imagen|veo/.test(m)) return { vipId: "gmei", familyLabel: "Gemini" };
+  if (/deepseek/.test(m)) return { vipId: "dafeiyu", familyLabel: "DeepSeek" };
+  if (/gpt|openai|\bo1\b|\bo3\b|\bo4\b|codex|chatgpt/.test(m)) return { vipId: "hajimi", familyLabel: "OpenAI GPT" };
+  if (/kimi|moonshot|qwen|qwq|glm|zhipu/.test(m)) return { vipId: "kmei", familyLabel: "Kimi / Qwen" };
+  if (/doubao|skylark|ark|bytedance|seed/.test(m)) return { vipId: "doubao", familyLabel: "豆包" };
+  if (/minimax|abab|baichuan|hunyuan|step-/.test(m)) return { vipId: "xiaoman", familyLabel: "MiniMax" };
+  if (/grok|llama|mistral|mixtral|cohere|command/.test(m)) return { vipId: "luna-lab", familyLabel: "Grok / Llama" };
+  return null;
+}
+
 export function computeOverclock(personalTokens: number, chipBonus = 0): OverclockState {
   const safe = Math.max(0, Number(personalTokens) || 0);
   let idx = 0;

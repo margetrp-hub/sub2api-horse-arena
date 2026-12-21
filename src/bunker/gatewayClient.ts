@@ -32,10 +32,12 @@ import {
   floorMaxLevelForEra,
   floorMilestoneMultiplier,
   floorUpgradeCostForLevel,
+  mapModelToSquadVip,
   nextFloorMilestone,
   seasonRewardForLevel,
 } from "./catalog";
 import type {
+  BrandRuntimeConfig,
   BunkerAppData,
   BunkerEventKind,
   BunkerFloorState,
@@ -57,6 +59,11 @@ type RuntimeConf = {
   rankingPath?: string;
   pollMs?: number;
   source?: string;
+  brand?: {
+    emblem?: string;
+    title?: string;
+    pointsLabel?: string;
+  };
 };
 
 const EVENT_REWARDS: Record<BunkerEventKind, { points: number; label: string; ticketChance?: number; shardChance?: number }> = {
@@ -356,13 +363,19 @@ if (typeof window !== "undefined") {
   });
 }
 
-function readRuntime(): { apiBase: string; forceDemo: boolean; token: string } {
+function readRuntime(): { apiBase: string; forceDemo: boolean; token: string; brand: BrandRuntimeConfig } {
   const url = new URL(window.location.href);
-  const rt = ((window as unknown as { OH_HAOLEMA_RUNTIME?: RuntimeConf }).OH_HAOLEMA_RUNTIME ?? {}) as RuntimeConf;
+  const w = window as unknown as { OH_HAOLEMA_RUNTIME?: RuntimeConf; __OH_HAOLEMA_CONFIG__?: RuntimeConf };
+  const rt = (w.OH_HAOLEMA_RUNTIME ?? w.__OH_HAOLEMA_CONFIG__ ?? {}) as RuntimeConf;
   const apiBase = String(url.searchParams.get("api") ?? rt.apiBase ?? "").trim().replace(/\/+$/, "");
   const forceDemo = url.searchParams.get("demo") === "1";
   const token = String(url.searchParams.get("token") ?? (syncedHostToken || window.localStorage.getItem("auth_token") || "")).trim();
-  return { apiBase, forceDemo, token };
+  const brand: BrandRuntimeConfig = {
+    emblem: String(rt.brand?.emblem || "OH!").trim().slice(0, 6) || "OH!",
+    title: String(rt.brand?.title || "薅乐马算力地堡").trim().slice(0, 24) || "薅乐马算力地堡",
+    pointsLabel: String(rt.brand?.pointsLabel || "积分").trim().slice(0, 8) || "积分",
+  };
+  return { apiBase, forceDemo, token, brand };
 }
 
 export class BunkerGatewayClient {
@@ -380,6 +393,10 @@ export class BunkerGatewayClient {
 
   getCapabilities(): GatewayCapabilities {
     return this.capabilities;
+  }
+
+  getBrandConfig(): BrandRuntimeConfig {
+    return readRuntime().brand;
   }
 
   private headers(json = false): HeadersInit {
@@ -484,12 +501,23 @@ export class BunkerGatewayClient {
         };
       });
       const selfTokens = personalTokens || players.find((p) => p.self)?.tokens || 0;
+      const rawTopModel = String(data.current_user?.top_model || data.station_top_model || "").trim();
+      const mappedFav = mapModelToSquadVip(rawTopModel);
+      const favoriteVipId = String(
+        data.current_user?.favorite_vip_id || data.station_favorite_vip_id || mappedFav?.vipId || "",
+      ).trim();
+      const favoriteModelFamily = String(
+        data.current_user?.favorite_model_family || data.station_favorite_family || mappedFav?.familyLabel || "",
+      ).trim();
       return {
         period,
         source: this.capabilities.mode,
         live: true,
         totalTokens: Math.max(0, Number(data.total_tokens) || 0),
         personalTokens: selfTokens,
+        personalTopModel: rawTopModel,
+        favoriteVipId,
+        favoriteModelFamily,
         activeUsers: Math.max(0, Math.min(10, Math.round(Number(data.active_top_users) || players.length))),
         top10ThresholdTokens: Math.max(0, Number(data.top10_threshold_tokens) || 0),
         generatedAt: String(data.generated_at || new Date().toISOString()),
@@ -517,6 +545,9 @@ export class BunkerGatewayClient {
       live: false,
       totalTokens: players.reduce((s, p) => s + p.tokens, 0),
       personalTokens: players.find((p) => p.self)?.tokens ?? 2_496_500,
+      personalTopModel: "claude-sonnet-4",
+      favoriteVipId: "cmei",
+      favoriteModelFamily: "Claude",
       activeUsers: players.length,
       top10ThresholdTokens: players[players.length - 1]?.tokens ?? 0,
       generatedAt: new Date().toISOString(),
@@ -1498,9 +1529,13 @@ export class BunkerGatewayClient {
     return { ok: true, message: count === 10 ? "十连开仓完成" : "扭蛋出仓成功", rewards, data: this.buildLocalAppData() };
   }
 
-  async greetAiVip(vipId: string, useInvite = false): Promise<{ ok: boolean; awarded: number; extra: string; name: string; data: BunkerAppData }> {
+  async greetAiVip(
+    vipId: string,
+    useInvite = false,
+    isFavoriteModel = false,
+  ): Promise<{ ok: boolean; awarded: number; extra: string; name: string; data: BunkerAppData }> {
     if (this.supportsServerBunker) {
-      const { ok, body } = await this.postBunker("/api/v1/game/bunker/vip/greet", { vipId, useInvite });
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/vip/greet", { vipId, useInvite, isFavoriteModel });
       if (!ok) return { ok: false, awarded: 0, extra: String(body.message || "接待失败"), name: "", data: await this.fetchBunker() };
       const d = body.data as Record<string, unknown>;
       return { ok: true, awarded: Number(d.awardedPoints || 0), extra: String(d.extra || ""), name: String(d.name || ""), data: this.mapServerView(d.engagement as Record<string, unknown>) };
@@ -1512,11 +1547,11 @@ export class BunkerGatewayClient {
       this.local.vipInvites -= 1;
     }
     const bonusPct = (this.local.tech.vip_magnet || 0) * 10 + (this.local.relics.relic_troupe || 0) * 12;
-    const pts = Math.round(def.rewardPoints * (1 + bonusPct / 100));
+    const pts = Math.round(def.rewardPoints * (1 + bonusPct / 100) * (isFavoriteModel ? 1.5 : 1));
     this.addLocalPoints(pts);
-    this.addLocalSeasonXp(25);
+    this.addLocalSeasonXp(isFavoriteModel ? 35 : 25);
     this.local.vipsMet[def.id] = (this.local.vipsMet[def.id] || 0) + 1;
-    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + 20;
+    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + (isFavoriteModel ? 40 : 20);
     this.local.stats.vipsTotal += 1;
     let extra = "";
     if (def.id === "cmei" || def.id === "doubao") {
@@ -1536,6 +1571,9 @@ export class BunkerGatewayClient {
       this.local.activeVipBuffPct = pct;
       this.local.activeVipBuffUntil = Date.now() + 10 * 60 * 1000;
       extra = `全堡产速 +${pct}%（10 分钟）`;
+    }
+    if (isFavoriteModel) {
+      extra = extra ? `${extra}，主力模型双倍羁绊` : "主力模型共鸣 +50% 积分与双倍羁绊";
     }
     saveLocal(this.local);
     return { ok: true, awarded: pts, extra, name: def.name, data: this.buildLocalAppData() };

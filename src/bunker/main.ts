@@ -5,7 +5,7 @@ import {
   getNextVisualTierInfo,
   getVisualTierLabel,
 } from "./BunkerCanvas";
-import { OVERCLOCK_TIERS, buildStationMilestones, computeOverclock } from "./catalog";
+import { OVERCLOCK_TIERS, buildStationMilestones, computeOverclock, floorMilestoneMultiplier } from "./catalog";
 import {
   installButtonRippleSystem,
   showEvolutionRibbon,
@@ -31,6 +31,7 @@ import { renderBunkerPosterDataUrl } from "./posterExport";
 import { BunkerSoundEngine } from "./sound";
 import type {
   BunkerAppData,
+  BunkerFloorState,
   BunkerRankingSnapshot,
   FloorId,
   GachaRewardItem,
@@ -167,6 +168,9 @@ class BunkerGameApp {
   private tutorialStep = -1;
   private visitingNeighbor: NeighborBunkerSnapshot | null = null;
   private alchemyParams = { temp: "balanced", context: "128k", batch: "steady" };
+  private alchemyBrewing = false;
+  private lastAlchemyResult: { message: string; isOom: boolean } | null = null;
+  private welcomeReportVisible = false;
   private posterDataUrl = "";
   private readonly isEmbedded = new URLSearchParams(window.location.search).get("embed") === "1" || window.self !== window.top;
 
@@ -235,6 +239,10 @@ class BunkerGameApp {
   }
 
   private mountShell(): void {
+    const brand = this.gateway.getBrandConfig();
+    if (brand.title) {
+      document.title = `${brand.emblem} ${brand.title}`;
+    }
     this.root.innerHTML = `
       <div class="bunker-viewport ${this.isEmbedded ? "is-embedded" : ""}">
         <div class="bunker-stage-host" data-stage-host></div>
@@ -242,9 +250,9 @@ class BunkerGameApp {
         <header class="hud-top">
           <div class="hud-group">
             <div class="brass-panel craft-surface brand-plaque">
-              <span class="brand-emblem">OH!</span>
+              <span class="brand-emblem">${esc(brand.emblem)}</span>
               <div class="brand-title">
-                <span class="brand-name">薅乐马算力地堡</span>
+                <span class="brand-name">${esc(brand.title)}</span>
                 <span class="brand-status">
                   <i class="live-dot" data-live-dot></i>
                   <span data-mode-text>载入中</span>
@@ -253,17 +261,17 @@ class BunkerGameApp {
             </div>
 
             <div class="brass-panel craft-surface gauge-strip">
-              <button type="button" class="gauge-cell" data-open="build" title="地堡积分与建设">
+              <button type="button" class="gauge-cell" data-open="build" title="地堡积分与建设 (快捷键 1)">
                 ${uiIcon("coin", 15)}
                 <span class="gauge-num" data-hud-points>--</span>
-                <span class="gauge-label" data-hud-unit>积分</span>
+                <span class="gauge-label" data-hud-unit>${esc(brand.pointsLabel)}</span>
               </button>
-              <button type="button" class="gauge-cell" data-open="build" title="地堡深度与繁荣度">
+              <button type="button" class="gauge-cell" data-open="build" title="地堡深度与繁荣度 (快捷键 1)">
                 ${uiIcon("layers", 15)}
                 <span class="gauge-num" data-hud-depth>B2</span>
                 <span class="gauge-label">繁荣 <span data-hud-prosperity>0</span></span>
               </button>
-              <button type="button" class="gauge-cell" data-open="codex" title="个人 Token 算力超频与荣誉工牌">
+              <button type="button" class="gauge-cell" data-open="codex" title="个人 Token 算力超频与荣誉工牌 (快捷键 6)">
                 ${uiIcon("bolt", 15)}
                 <span class="gauge-num is-cyan" data-hud-tokens>--</span>
                 <span class="overclock-pill" data-hud-overclock>1.0x</span>
@@ -276,7 +284,7 @@ class BunkerGameApp {
               ${uiIcon("flame", 14)}
               <span data-stress-label>压测 2x</span>
             </button>
-            <button type="button" class="collect-btn" data-collect-idle disabled>
+            <button type="button" class="collect-btn" data-collect-idle title="收取离线放置产出 (快捷键 Space)" disabled>
               ${uiIcon("crate", 15)}
               <span data-collect-label>暂无离线产出</span>
             </button>
@@ -286,7 +294,7 @@ class BunkerGameApp {
             <button type="button" class="brass-panel square-btn" data-toggle-sound title="开关音效" aria-label="开关音效">
               ${uiIcon("soundOff", 16)}
             </button>
-            <button type="button" class="brass-panel square-btn" data-open="codex" title="图鉴与超频工牌" aria-label="图鉴与超频工牌">
+            <button type="button" class="brass-panel square-btn" data-open="codex" title="图鉴与超频工牌 (快捷键 6)" aria-label="图鉴与超频工牌">
               ${uiIcon("codex", 16)}
             </button>
             <button type="button" class="brass-panel square-btn" data-toggle-fullscreen title="${this.isEmbedded ? "独立大屏打开" : "切换全屏"}" aria-label="${this.isEmbedded ? "独立大屏打开" : "切换全屏"}">
@@ -325,26 +333,26 @@ class BunkerGameApp {
           </div>
 
           <nav class="brass-panel craft-surface brass-dock" aria-label="地堡功能导航">
-            <button type="button" class="dock-btn" data-dock="build">
+            <button type="button" class="dock-btn" data-dock="build" title="地堡建设与炼丹 (快捷键 1)">
               ${uiIcon("pickaxe", 18)}
               <span>建设</span>
               <i class="dock-badge" data-build-badge hidden>0</i>
             </button>
-            <button type="button" class="dock-btn" data-dock="crew">
+            <button type="button" class="dock-btn" data-dock="crew" title="马团派驻、AI 天团与远征 (快捷键 2)">
               ${uiIcon("crew", 18)}
               <span>马团</span>
               <i class="dock-badge" data-vip-badge hidden>0</i>
             </button>
-            <button type="button" class="dock-btn" data-dock="gacha">
+            <button type="button" class="dock-btn" data-dock="gacha" title="B3 幸运扭蛋机 (快捷键 3)">
               ${uiIcon("gacha", 18)}
               <span>扭蛋</span>
               <i class="dock-badge" data-gacha-badge hidden>0</i>
             </button>
-            <button type="button" class="dock-btn" data-dock="ranking">
+            <button type="button" class="dock-btn" data-dock="ranking" title="全站榜单、串门与奇观共建 (快捷键 4)">
               ${uiIcon("trophy", 18)}
               <span>榜单</span>
             </button>
-            <button type="button" class="dock-btn" data-dock="quests">
+            <button type="button" class="dock-btn" data-dock="quests" title="每日连签、通行证与成就 (快捷键 5)">
               ${uiIcon("tasks", 18)}
               <span>任务</span>
               <i class="dock-badge" data-quest-badge hidden>0</i>
@@ -368,6 +376,10 @@ class BunkerGameApp {
             </div>
             <div class="modal-body" data-modal-body></div>
           </div>
+        </div>
+
+        <div class="modal-backdrop" data-welcome-backdrop hidden>
+          <div class="brass-panel craft-surface welcome-card" data-welcome-card role="dialog" aria-modal="true" aria-label="值守归来战报"></div>
         </div>
 
         <div class="brass-panel toast-banner" data-toast role="status" hidden></div>
@@ -424,17 +436,28 @@ class BunkerGameApp {
         this.sound.playClick();
         this.openPanel("gacha");
       },
+      onClickWonder: () => {
+        this.sound.playClick();
+        this.rankTab = "wonder";
+        this.openPanel("ranking");
+      },
       onGreetVip: (vipId, fromInvite, x, y) => {
-        this.sound.playUpgrade();
-        void this.gateway.greetAiVip(vipId, fromInvite).then((res) => {
+        const isFavorite = Boolean(this.ranking?.favoriteVipId && this.ranking.favoriteVipId === vipId);
+        if (isFavorite) this.sound.playEvolution();
+        else this.sound.playUpgrade();
+        void this.gateway.greetAiVip(vipId, fromInvite, isFavorite).then((res) => {
           this.appData = res.data;
           this.syncCanvas();
           this.updateHud();
           if (this.activePanel !== "none") this.renderPanel();
           if (res.ok) {
             const label = res.extra ? `+${res.awarded} 积分 ${res.extra}` : `+${res.awarded} 积分`;
-            this.canvas.spawnFloater(x, y, `${res.name} ${label}`, "#7eeeff");
-            this.showToast(`接待「${res.name}」成功：+${res.awarded} 积分${res.extra ? `，${res.extra}` : ""}`);
+            this.canvas.spawnFloater(x, y, `${res.name} ${label}`, isFavorite ? "#ffd866" : "#7eeeff");
+            if (isFavorite) {
+              showEvolutionRibbon(this.root, "主力模型共鸣", `${res.name} 特别礼盒`, `+${res.awarded} 积分 双倍羁绊`, "gold");
+            } else {
+              this.showToast(`接待「${res.name}」成功：+${res.awarded} 积分${res.extra ? `，${res.extra}` : ""}`);
+            }
           } else {
             this.showToast(res.extra || "接待失败");
           }
@@ -545,14 +568,54 @@ class BunkerGameApp {
       if (e.target === backdrop) this.closePanel();
     });
     this.root.querySelector("[data-close-modal]")?.addEventListener("click", () => this.closePanel());
+    const welcomeBackdrop = this.root.querySelector<HTMLElement>("[data-welcome-backdrop]")!;
+    welcomeBackdrop.addEventListener("click", (e) => {
+      if (e.target === welcomeBackdrop) this.closeWelcomeReport();
+    });
+
     window.addEventListener("keydown", (e) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
       if (e.key === "Escape") {
+        if (this.welcomeReportVisible) {
+          this.closeWelcomeReport();
+          return;
+        }
         if (this.tutorialStep >= 0) {
           this.finishTutorial(false);
           return;
         }
         this.closePanel();
         this.closeInspector();
+        return;
+      }
+      if (inField || e.metaKey || e.ctrlKey || e.altKey || this.tutorialStep >= 0) return;
+
+      const panelHotkeys: Record<string, ActivePanel> = {
+        "1": "build",
+        "2": "crew",
+        "3": "gacha",
+        "4": "ranking",
+        "5": "quests",
+        "6": "codex",
+        c: "codex",
+        C: "codex",
+      };
+      const mapped = panelHotkeys[e.key];
+      if (mapped) {
+        e.preventDefault();
+        this.sound.playClick();
+        if (this.welcomeReportVisible) this.closeWelcomeReport();
+        if (this.activePanel === mapped) this.closePanel();
+        else this.openPanel(mapped);
+        return;
+      }
+      if (e.key === " " && this.activePanel === "none" && !this.welcomeReportVisible) {
+        const collectBtn = this.root.querySelector<HTMLButtonElement>("[data-collect-idle]");
+        if (collectBtn && !collectBtn.disabled) {
+          e.preventDefault();
+          collectBtn.click();
+        }
       }
     });
   }
@@ -593,6 +656,7 @@ class BunkerGameApp {
       setCamera: (camX: number, camY: number, zoom = 1.0) => this.canvas.setCameraInstant(camX, camY, zoom),
       visitNeighbor: (uid: string, name = "") => this.enterVisitMode(uid, name),
       exitVisit: () => this.exitVisitMode(),
+      openWelcomeReport: () => this.openWelcomeReport(),
       previewFloorLevels: (overrides: Record<string, number>) => {
         if (!this.appData || this.gateway.getCapabilities().live) return;
         this.appData.bunker.floors = this.appData.bunker.floors.map((f) => {
@@ -612,6 +676,7 @@ class BunkerGameApp {
     await this.gateway.discover();
     await this.refreshAll();
     this.maybeStartFirstTimeTutorial();
+    this.maybeShowWelcomeReport();
     window.setInterval(() => {
       if (!document.hidden) void this.refreshRankingOnly();
     }, 30000);
@@ -696,6 +761,8 @@ class BunkerGameApp {
       oc.totalMultiplier,
       {
         advisorVipId: this.appData.bunker.advisorVipId,
+        favoriteVipId: this.ranking?.favoriteVipId ?? "",
+        wonderProgress: this.appData.bunker.wonder.progress,
         feverActive: this.appData.bunker.fever.active,
         synergies: this.appData.bunker.synergies,
         isVisiting: false,
@@ -815,7 +882,8 @@ class BunkerGameApp {
       if (el) updateRollingNumber(el, val);
     };
     setRolling("[data-hud-points]", String(data?.points ?? 0));
-    setText("[data-hud-unit]", data?.pointsLabel ?? "积分");
+    const brandUnit = this.gateway.getBrandConfig().pointsLabel;
+    setText("[data-hud-unit]", brandUnit !== "积分" ? brandUnit : (data?.pointsLabel ?? "积分"));
     setText("[data-hud-depth]", b?.deepestCode ?? "B1");
     setRolling("[data-hud-prosperity]", String(b?.prosperity ?? 0));
     setText("[data-hud-tokens]", fmtTokens(this.ranking?.totalTokens ?? 0));
@@ -880,6 +948,27 @@ class BunkerGameApp {
     this.root.querySelectorAll<HTMLButtonElement>("[data-dock]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.dock === this.activePanel);
     });
+  }
+
+  private previewFloorUpgrade(f: BunkerFloorState): {
+    deltaYield: number;
+    nextMult: number;
+    hitsMilestone: boolean;
+    nextVisualLabel: string;
+  } {
+    const curLv = Math.max(1, f.level);
+    const nextLv = curLv + 1;
+    const curMult = f.milestoneMult ?? floorMilestoneMultiplier(curLv);
+    const nextMult = floorMilestoneMultiplier(nextLv);
+    const hitsMilestone = nextMult > curMult;
+    const curBase = curLv * f.yieldPerLevel * curMult;
+    const nextBase = nextLv * f.yieldPerLevel * nextMult;
+    const bonusRatio = curBase > 0 ? Math.max(1, f.effectiveYield / curBase) : 1;
+    const nextEff = Math.max(f.effectiveYield + 1, Math.round(nextBase * bonusRatio));
+    const curTier = getFloorVisualTier(f.id, curLv);
+    const nextTier = getFloorVisualTier(f.id, nextLv);
+    const nextVisualLabel = nextTier > curTier && f.id !== "surface" ? getVisualTierLabel(nextTier) : "";
+    return { deltaYield: nextEff - f.effectiveYield, nextMult, hitsMilestone, nextVisualLabel };
   }
 
   private renderInspector(): void {
@@ -977,6 +1066,22 @@ class BunkerGameApp {
 
       ${crewPillsHtml}
       ${chipSlotsHtml}
+
+      ${
+        floor.unlocked && floor.nextUpgradeCost !== null
+          ? (() => {
+              const pv = this.previewFloorUpgrade(floor);
+              return `<div class="upgrade-preview-bar">
+                <span>升至 Lv.${floor.level + 1} 预计增产</span>
+                <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
+                  <strong class="is-ok">+${pv.deltaYield}/时</strong>
+                  ${pv.hitsMilestone ? `<span class="preview-tag is-cyan">质变 x${pv.nextMult}</span>` : ""}
+                  ${pv.nextVisualLabel ? `<span class="preview-tag is-gold">解锁 ${esc(pv.nextVisualLabel)}</span>` : ""}
+                </div>
+              </div>`;
+            })()
+          : ""
+      }
 
       ${
         !floor.unlocked
@@ -1281,6 +1386,18 @@ class BunkerGameApp {
                   const nextVt = f.unlocked && f.id !== "surface" ? getNextVisualTierInfo(f.id, f.level) : null;
                   const vtTag = f.unlocked && f.id !== "surface" ? `<span class="tier-pill is-t${vt}">${esc(getVisualTierLabel(vt))}</span>` : "";
                   const vtHint = nextVt ? `  Lv.${nextVt.targetLevel} 解锁${nextVt.label}` : "";
+                  const pvHtml = f.unlocked && f.nextUpgradeCost !== null
+                    ? (() => {
+                        const pv = this.previewFloorUpgrade(f);
+                        const major = pv.hitsMilestone || Boolean(pv.nextVisualLabel);
+                        const extraTag = pv.hitsMilestone
+                          ? ` x${pv.nextMult}质变`
+                          : pv.nextVisualLabel
+                            ? ` ${pv.nextVisualLabel}`
+                            : "";
+                        return `<span class="preview-inline${major ? " is-major" : ""}">下级 +${pv.deltaYield}/时${esc(extraTag)}</span>`;
+                      })()
+                    : "";
                   return `
                     <div class="grouped-row${this.lastFlashKey === `floor:${f.id}` ? " is-just-upgraded" : ""}" data-flash-key="floor:${f.id}">
                       <div style="cursor:pointer" data-m-focus="${f.id}">
@@ -1290,7 +1407,7 @@ class BunkerGameApp {
                           ${vtTag}
                           <span style="font-size:var(--fs-sm);color:var(--ui-text-secondary)">${f.unlocked ? `Lv.${f.level}/${f.maxLevel} ${esc(f.tierName)}` : "未开挖"}</span>
                         </div>
-                        <div class="row-meta">产出 +${f.unlocked ? f.effectiveYield : f.yieldPerLevel}/时${f.id !== "surface" && f.unlocked ? `  工位 ${f.assignedCrewIds.length}/${f.crewSlots}  芯片 ${f.equippedChipIds.length}/${f.chipSlots}` : ""}${msHint}${vtHint}</div>
+                        <div class="row-meta">产出 +${f.unlocked ? f.effectiveYield : f.yieldPerLevel}/时${pvHtml}${f.id !== "surface" && f.unlocked ? `  工位 ${f.assignedCrewIds.length}/${f.crewSlots}  芯片 ${f.equippedChipIds.length}/${f.chipSlots}` : ""}${msHint}${vtHint}</div>
                       </div>
                       <div>${btnHtml}</div>
                     </div>`;
@@ -1319,43 +1436,62 @@ class BunkerGameApp {
                   .join("")}
               </div>`
             : this.buildTab === "alchemy"
-              ? `<div class="grouped-list">
-                  <div class="grouped-row is-highlight${this.lastFlashKey === "alchemy:furnace" ? " is-just-upgraded" : ""}">
+              ? `<div class="alchemy-stage${this.lastFlashKey === "alchemy:furnace" ? " is-just-upgraded" : ""}">
+                  <div class="alchemy-top">
+                    <div class="alchemy-crucible ${this.alchemyBrewing ? "is-brewing" : ""} ${this.lastAlchemyResult?.isOom ? "is-oom" : ""}">
+                      ${uiIcon("flame", 30)}
+                    </div>
                     <div style="flex:1;min-width:0">
-                      <div class="row-title">
+                      <div class="row-title" style="flex-wrap:wrap">
                         <span class="floor-code">B6 琥珀调参炼丹炉</span>
-                        <span>今日已炼 ${al.brewsToday}/${al.maxDailyBrews} 炉（每解锁 1 种新丹药永久 +2% 全堡产速）</span>
+                        <span style="font-size:var(--fs-sm);color:var(--ui-accent-gold)">今日 ${al.brewsToday}/${al.maxDailyBrews} 炉</span>
+                        <span style="font-size:11px;color:var(--ui-state-ok)">每解锁 1 种新丹药永久 +2% 产速</span>
                       </div>
                       <div class="row-meta" style="margin-top:4px">
-                        ${al.activeBuffPct > 0 ? `当前炼丹炉增益生效中：全堡产速 +${al.activeBuffPct}%` : "拨动下方三组超参旋钮开炉炼丹，可炼出满血权重金丹、增益芯片或爆笑废丹图鉴"}
-                      </div>
-                      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-                        <label style="font-size:12px;color:var(--ui-text-secondary)">温度
-                          <select class="slot-select" data-alch-temp>
-                            <option value="strict" ${this.alchemyParams.temp === "strict" ? "selected" : ""}>严谨 0.2</option>
-                            <option value="balanced" ${this.alchemyParams.temp === "balanced" ? "selected" : ""}>均衡 0.7</option>
-                            <option value="wild" ${this.alchemyParams.temp === "wild" ? "selected" : ""}>狂野 1.2</option>
-                          </select>
-                        </label>
-                        <label style="font-size:12px;color:var(--ui-text-secondary)">上下文
-                          <select class="slot-select" data-alch-ctx>
-                            <option value="32k" ${this.alchemyParams.context === "32k" ? "selected" : ""}>32K 极速</option>
-                            <option value="128k" ${this.alchemyParams.context === "128k" ? "selected" : ""}>128K 均衡</option>
-                            <option value="2m" ${this.alchemyParams.context === "2m" ? "selected" : ""}>2M 超长</option>
-                          </select>
-                        </label>
-                        <label style="font-size:12px;color:var(--ui-text-secondary)">并发
-                          <select class="slot-select" data-alch-batch>
-                            <option value="steady" ${this.alchemyParams.batch === "steady" ? "selected" : ""}>稳健批次</option>
-                            <option value="overclock" ${this.alchemyParams.batch === "overclock" ? "selected" : ""}>满血超频</option>
-                          </select>
-                        </label>
+                        ${al.activeBuffPct > 0 ? `炼丹炉增益生效中：全堡产速 +${al.activeBuffPct}%` : "拨动下方三组超参旋钮组合开炉炼丹，探索 8 种稀有权重金丹与爆笑废丹图鉴"}
                       </div>
                     </div>
-                    <button type="button" class="action-btn is-gold" data-do-brew ${al.brewsToday >= al.maxDailyBrews || (!al.freeAvailable && data.points < al.nextCost) ? "disabled" : ""}>
-                      ${uiIcon("flame", 14)}<span>${al.brewsToday >= al.maxDailyBrews ? "今日已满" : al.freeAvailable ? "免费开炉" : `开炉 (${al.nextCost})`}</span>
+                    <button type="button" class="action-btn is-gold" data-do-brew ${this.alchemyBrewing || al.brewsToday >= al.maxDailyBrews || (!al.freeAvailable && data.points < al.nextCost) ? "disabled" : ""}>
+                      ${uiIcon("flame", 14)}<span>${this.alchemyBrewing ? "炉火蓄力中" : al.brewsToday >= al.maxDailyBrews ? "今日已满" : al.freeAvailable ? "免费开炉" : `开炉 (${al.nextCost})`}</span>
                     </button>
                   </div>
+
+                  <div class="alchemy-knobs">
+                    <div class="alchemy-knob-group">
+                      <span class="alchemy-knob-lbl">采样温度 (0.2 / 0.7 / 1.2)</span>
+                      <div class="alchemy-pill-row">
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.temp === "strict" ? "is-selected" : ""}" data-alch-set="temp:strict">严谨</button>
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.temp === "balanced" ? "is-selected" : ""}" data-alch-set="temp:balanced">均衡</button>
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.temp === "wild" ? "is-selected" : ""}" data-alch-set="temp:wild">狂野</button>
+                      </div>
+                    </div>
+                    <div class="alchemy-knob-group">
+                      <span class="alchemy-knob-lbl">上下文窗口 Context</span>
+                      <div class="alchemy-pill-row">
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.context === "32k" ? "is-selected" : ""}" data-alch-set="context:32k">32K</button>
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.context === "128k" ? "is-selected" : ""}" data-alch-set="context:128k">128K</button>
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.context === "2m" ? "is-selected" : ""}" data-alch-set="context:2m">2M</button>
+                      </div>
+                    </div>
+                    <div class="alchemy-knob-group">
+                      <span class="alchemy-knob-lbl">并发批次 Batch</span>
+                      <div class="alchemy-pill-row">
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.batch === "steady" ? "is-selected" : ""}" data-alch-set="batch:steady">稳健</button>
+                        <button type="button" class="alchemy-pill ${this.alchemyParams.batch === "overclock" ? "is-selected" : ""}" data-alch-set="batch:overclock">超频</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  ${
+                    this.lastAlchemyResult
+                      ? `<div class="alchemy-result-card">
+                          <span style="font-size:12px;color:${this.lastAlchemyResult.isOom ? "#ffad8c" : "#ffe6a3"};font-weight:600">${esc(this.lastAlchemyResult.message)}</span>
+                          <span class="floor-code">${this.lastAlchemyResult.isOom ? "炸炉图鉴" : "出丹完成"}</span>
+                        </div>`
+                      : ""
+                  }
+                </div>
+                <div class="grouped-list">
                   ${al.recipes
                     .map(
                       (rc) => `
@@ -1434,30 +1570,39 @@ class BunkerGameApp {
     bodyEl.querySelector<HTMLElement>("[data-modal-stress]")?.addEventListener("click", (e) => {
       void this.handleStartStressTest(e.currentTarget as HTMLElement);
     });
-    bodyEl.querySelector<HTMLSelectElement>("[data-alch-temp]")?.addEventListener("change", (e) => {
-      this.alchemyParams.temp = (e.currentTarget as HTMLSelectElement).value;
-    });
-    bodyEl.querySelector<HTMLSelectElement>("[data-alch-ctx]")?.addEventListener("change", (e) => {
-      this.alchemyParams.context = (e.currentTarget as HTMLSelectElement).value;
-    });
-    bodyEl.querySelector<HTMLSelectElement>("[data-alch-batch]")?.addEventListener("change", (e) => {
-      this.alchemyParams.batch = (e.currentTarget as HTMLSelectElement).value;
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-alch-set]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [field, val] = btn.dataset.alchSet!.split(":");
+        if (field === "temp" || field === "context" || field === "batch") {
+          this.sound.playClick();
+          this.alchemyParams[field] = val;
+          this.renderPanel();
+        }
+      });
     });
     bodyEl.querySelector<HTMLElement>("[data-do-brew]")?.addEventListener("click", (e) => {
+      if (this.alchemyBrewing) return;
       const origin = this.captureAnchorPoint(e.currentTarget as HTMLElement);
+      this.alchemyBrewing = true;
+      this.sound.playClick();
+      this.renderPanel();
       void this.gateway.brewAlchemy(this.alchemyParams).then((res) => {
-        this.appData = res.data;
-        if (res.ok) {
-          this.sound.playAlchemy();
-          this.triggerRowFlash("alchemy:furnace");
-          if (res.isOom) this.canvas.celebrateFloor("b2", "显存炸炉焦香四溢", "#ff9e5c", "normal");
-          spawnFloatingDelta(this.root, origin, res.isOom ? "炼出废丹图鉴" : "开炉成丹成功", res.isOom ? "cyan" : "gold");
-          spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 6, res.isOom ? "cyan" : "gold");
-        }
-        this.syncCanvas();
-        this.updateHud();
-        this.renderPanel();
-        this.showToast(res.message);
+        window.setTimeout(() => {
+          this.alchemyBrewing = false;
+          this.appData = res.data;
+          if (res.ok) {
+            this.lastAlchemyResult = { message: res.message, isOom: Boolean(res.isOom) };
+            this.sound.playAlchemy();
+            this.triggerRowFlash("alchemy:furnace");
+            if (res.isOom) this.canvas.celebrateFloor("b2", "显存炸炉焦香四溢", "#ff9e5c", "normal");
+            spawnFloatingDelta(this.root, origin, res.isOom ? "炼出废丹图鉴" : "开炉成丹成功", res.isOom ? "cyan" : "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 6, res.isOom ? "cyan" : "gold");
+          }
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+          this.showToast(res.message);
+        }, 360);
       });
     });
     bodyEl.querySelectorAll<HTMLElement>("[data-m-focus]").forEach((el) => {
@@ -1623,7 +1768,19 @@ class BunkerGameApp {
                   .join("")}
               </div>`
           : this.crewTab === "vips"
-            ? `<div class="kv-line" style="border-top:0;padding-top:0">
+            ? `${
+                this.ranking?.favoriteVipId
+                  ? (() => {
+                      const fv = data.bunker.vips.find((x) => x.id === this.ranking?.favoriteVipId);
+                      return fv
+                        ? `<div class="welcome-model-bar" style="margin-bottom:2px">
+                            <span>本周主力 API 模型：<strong>${esc(this.ranking.favoriteModelFamily || this.ranking.personalTopModel || "")}</strong></span>
+                            <span style="color:#ffe49c;font-weight:600">「${esc(fv.name)}」接待 +50% 积分与双倍羁绊</span>
+                          </div>`
+                        : "";
+                    })()
+                  : ""
+              }<div class="kv-line" style="border-top:0;padding-top:0">
                 <span>每日可投喂特调饮品 ${data.bunker.vipGiftsToday}/${data.bunker.maxDailyVipGifts} 次，羁绊达 Lv.3 可签约 B1 首席顾问</span>
                 <strong>邀请函 ${data.bunker.vipInvites} 张</strong>
               </div>
@@ -1631,14 +1788,15 @@ class BunkerGameApp {
                 ${data.bunker.vips
                   .map(
                     (v) => `
-                    <div class="vip-card ${v.isAdvisor ? "is-highlight" : ""}${this.lastFlashKey === `vip:${v.id}` ? " is-just-upgraded" : ""}" data-flash-key="vip:${v.id}">
+                    <div class="vip-card ${v.isAdvisor || v.id === this.ranking?.favoriteVipId ? "is-highlight" : ""}${this.lastFlashKey === `vip:${v.id}` ? " is-just-upgraded" : ""}" data-flash-key="vip:${v.id}">
                       <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
                         <img src="${(import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/")}assets/bunker-aaa/troupe/${v.id}.webp" alt="${esc(v.name)}" style="width:48px;height:48px;border-radius:8px;object-fit:cover;border:1.5px solid ${v.accentColor};flex-shrink:0" />
                         <div style="min-width:0;flex:1">
                           <div class="row-title" style="flex-wrap:wrap">
                             <span style="color:${v.accentColor};font-weight:600">${esc(v.name)}</span>
                             <span class="floor-code">羁绊 Lv.${v.affinityLevel}/10</span>
-                            ${v.isAdvisor ? `<span class="tier-pill is-t3">B1 首席驻场中</span>` : ""}
+                            ${v.id === this.ranking?.favoriteVipId ? `<span class="tier-pill is-t3">主力模型 +50%</span>` : ""}
+                            ${v.isAdvisor ? `<span class="tier-pill is-t2">B1 首席驻场中</span>` : ""}
                           </div>
                           <div class="row-meta">「${esc(v.affinityLevel >= 2 ? v.bondQuote : v.quote)}」</div>
                           <div class="row-meta" style="color:var(--ui-accent-cyan)">顾问被动（Lv.3 解锁）：${esc(v.advisorPassive)}</div>
@@ -2847,6 +3005,150 @@ class BunkerGameApp {
       if (isLast) this.finishTutorial(true);
       else this.startTutorial(this.tutorialStep + 1);
     });
+  }
+
+  private maybeShowWelcomeReport(): void {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("test") === "1" || !this.appData) return;
+    try {
+      if (window.localStorage.getItem(TUTORIAL_KEY) !== "done") return;
+      if (window.sessionStorage.getItem("oh_haolema_welcome_seen") === "1") return;
+    } catch {
+      return;
+    }
+    const b = this.appData.bunker;
+    if (b.pendingCollect < 15 && b.expeditions.readyCount <= 0) return;
+    window.setTimeout(() => {
+      if (this.activePanel === "none" && this.tutorialStep < 0) {
+        this.openWelcomeReport();
+      }
+    }, 420);
+  }
+
+  private openWelcomeReport(): void {
+    const data = this.appData;
+    const backdrop = this.root.querySelector<HTMLElement>("[data-welcome-backdrop]");
+    const card = this.root.querySelector<HTMLElement>("[data-welcome-card]");
+    if (!data || !backdrop || !card) return;
+    const b = data.bunker;
+    const oc = this.getOverclock();
+    const readyExps = b.expeditions.active.filter((a) => a.ready);
+    const unchecked = !(data.quests.find((q) => q.key === "checkin")?.done ?? false);
+    const todoCount = (unchecked ? 1 : 0) + b.season.claimableCount + b.achievements.claimableCount;
+    const favVip = this.ranking?.favoriteVipId ? b.vips.find((v) => v.id === this.ranking?.favoriteVipId) : null;
+
+    card.innerHTML = `
+      <div class="welcome-head">
+        <div class="welcome-title">${uiIcon("crate", 17)}<span>值守归来战报</span></div>
+        <span class="floor-code">${esc(b.deepestCode)}  ${esc(b.prestige.eraTitle)}</span>
+      </div>
+      <div class="hairline-ledger">
+        <div class="hairline-ledger-cell">
+          <span class="hairline-ledger-lbl">离线已蓄能</span>
+          <span class="hairline-ledger-val is-gold">+${b.pendingCollect}</span>
+        </div>
+        <div class="hairline-ledger-cell">
+          <span class="hairline-ledger-lbl">算力超频倍率</span>
+          <span class="hairline-ledger-val is-cyan">${oc.totalMultiplier}x</span>
+        </div>
+        <div class="hairline-ledger-cell">
+          <span class="hairline-ledger-lbl">返航远征 / 待办</span>
+          <span class="hairline-ledger-val is-ok">${readyExps.length} 队 / ${todoCount} 项</span>
+        </div>
+      </div>
+      ${
+        favVip
+          ? `<div class="welcome-model-bar">
+              <span>主力 API 模型 <strong>${esc(this.ranking?.favoriteModelFamily || this.ranking?.personalTopModel || "")}</strong></span>
+              <span style="color:#ffe49c;font-weight:600">「${esc(favVip.name)}」+50% 礼盒与双倍羁绊</span>
+            </div>`
+          : ""
+      }
+      <div class="row-meta" style="line-height:1.55">
+        离线蓄能上限 ${b.offlineCapHours} 小时；当前全堡实时时产 +${Math.round(b.hourlyYield * oc.totalMultiplier)}/时${unchecked ? "，今日连签待打卡" : ""}。
+      </div>
+      <div class="welcome-actions">
+        <button type="button" class="action-btn is-ghost" data-welcome-dismiss>稍后再收</button>
+        <button type="button" class="action-btn is-gold" data-welcome-claim-all ${b.pendingCollect <= 0 && readyExps.length === 0 ? "disabled" : ""}>
+          ${uiIcon("spark", 14)}<span>${readyExps.length > 0 ? `一键全收产出与 ${readyExps.length} 队远征` : `一键收取 +${b.pendingCollect} 积分`}</span>
+        </button>
+      </div>
+    `;
+
+    backdrop.classList.remove("is-closing");
+    backdrop.hidden = false;
+    this.welcomeReportVisible = true;
+    try {
+      window.sessionStorage.setItem("oh_haolema_welcome_seen", "1");
+    } catch {
+      // ignore storage errors
+    }
+
+    card.querySelector("[data-welcome-dismiss]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      this.closeWelcomeReport();
+    });
+    card.querySelector<HTMLElement>("[data-welcome-claim-all]")?.addEventListener("click", (e) => {
+      const origin = this.captureAnchorPoint(e.currentTarget as HTMLElement);
+      void this.handleWelcomeClaimAll(origin);
+    });
+  }
+
+  private closeWelcomeReport(): void {
+    const backdrop = this.root.querySelector<HTMLElement>("[data-welcome-backdrop]");
+    if (!backdrop || backdrop.hidden) {
+      this.welcomeReportVisible = false;
+      return;
+    }
+    this.welcomeReportVisible = false;
+    backdrop.classList.add("is-closing");
+    window.setTimeout(() => {
+      backdrop.hidden = true;
+      backdrop.classList.remove("is-closing");
+    }, 160);
+  }
+
+  private async handleWelcomeClaimAll(origin: { x: number; y: number } | null): Promise<void> {
+    if (this.busyAction || !this.appData) return;
+    this.busyAction = true;
+    let totalCollected = 0;
+    let claimedExps = 0;
+    try {
+      if (this.appData.bunker.pendingCollect > 0) {
+        const res = await this.gateway.collectIdle();
+        this.appData = res.data;
+        totalCollected += res.collected;
+      }
+      const readyIds = this.appData.bunker.expeditions.active.filter((a) => a.ready).map((a) => a.id);
+      for (const eid of readyIds) {
+        const r = await this.gateway.claimExpedition(eid);
+        this.appData = r.data;
+        if (r.ok) claimedExps += 1;
+      }
+      this.closeWelcomeReport();
+      this.syncCanvas();
+      this.updateHud();
+      if (totalCollected > 0 || claimedExps > 0) {
+        this.sound.playEvolution();
+        this.canvas.celebrateFloor("b1", "早班值守产出全数入库", "#ffd866", "milestone");
+        spawnFloatingDelta(
+          this.root,
+          origin,
+          `+${totalCollected} 积分${claimedExps > 0 ? `  ${claimedExps} 队远征` : ""}`,
+          "gold",
+        );
+        spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 10, "gold");
+        showEvolutionRibbon(
+          this.root,
+          "值守入库",
+          `已全数收取 +${totalCollected} 离线积分`,
+          claimedExps > 0 ? `同步开启 ${claimedExps} 队远征战利品箱` : "欢迎堡主归位",
+          "gold",
+        );
+      }
+    } finally {
+      this.busyAction = false;
+    }
   }
 
   private showToast(msg: string): void {
