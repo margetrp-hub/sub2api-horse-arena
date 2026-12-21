@@ -929,10 +929,7 @@ class BunkerGameApp {
 
     const qBadge = this.root.querySelector<HTMLElement>("[data-quest-badge]");
     if (qBadge && data && b) {
-      const rem =
-        Math.max(0, data.totalQuestCount - data.completedQuestCount) +
-        b.season.claimableCount +
-        b.achievements.claimableCount;
+      const rem = this.getQuestClaimCounts(data).total;
       qBadge.hidden = rem === 0;
       qBadge.textContent = String(rem);
     }
@@ -1263,10 +1260,28 @@ class BunkerGameApp {
     }
   }
 
+  private getQuestClaimCounts(data: BunkerAppData): { daily: number; season: number; achievements: number; total: number } {
+    const b = data.bunker;
+    const daily = data.quests.find((q) => q.key === "checkin")?.done ? 0 : 1;
+    const season = b.season.rewards.filter((r) => r.claimable && !r.claimed).length;
+    const achievements = b.achievements.list.filter((a) => a.claimable && !a.claimed).length;
+    return { daily, season, achievements, total: daily + season + achievements };
+  }
+
   private openPanel(panel: ActivePanel): void {
     if (this.closeModalTimer) {
       window.clearTimeout(this.closeModalTimer);
       this.closeModalTimer = 0;
+    }
+    if (panel === "quests" && this.appData) {
+      const qc = this.getQuestClaimCounts(this.appData);
+      const currentHasClaimable =
+        (this.questTab === "daily" && qc.daily > 0) ||
+        (this.questTab === "season" && qc.season > 0) ||
+        (this.questTab === "achievements" && qc.achievements > 0);
+      if (!currentHasClaimable && qc.total > 0) {
+        this.questTab = qc.daily > 0 ? "daily" : qc.season > 0 ? "season" : "achievements";
+      }
     }
     const backdrop = this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!;
     backdrop.classList.remove("is-closing");
@@ -2427,6 +2442,7 @@ class BunkerGameApp {
   private renderQuestsPanel(titleEl: HTMLElement, bodyEl: HTMLElement, data: BunkerAppData): void {
     titleEl.innerHTML = `${uiIcon("tasks", 16)}<span>每日连签、月度通行证与终身成就</span>`;
     const checked = data.quests.find((q) => q.key === "checkin")?.done ?? false;
+    const qc = this.getQuestClaimCounts(data);
     const st = data.bunker.streak;
     const sp = data.bunker.season;
     const ach = data.bunker.achievements;
@@ -2517,9 +2533,9 @@ class BunkerGameApp {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="spring-seg" data-spring-seg="quests">
           <div class="spring-seg-thumb"></div>
-          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "daily"}" data-qtab="daily">${uiIcon("tasks", 13)}<span>每日与连签</span></button>
-          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "season"}" data-qtab="season">${uiIcon("gift", 13)}<span>月度通行证 Lv.${sp.level}${sp.claimableCount ? ` (${sp.claimableCount})` : ""}</span></button>
-          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "achievements"}" data-qtab="achievements">${uiIcon("trophy", 13)}<span>终身成就 (${ach.claimedCount}/${ach.totalCount})${ach.claimableCount ? ` +${ach.claimableCount}` : ""}</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "daily"}" data-qtab="daily">${uiIcon("tasks", 13)}<span>每日与连签${qc.daily ? ` (${qc.daily})` : ""}</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "season"}" data-qtab="season">${uiIcon("gift", 13)}<span>月度通行证 Lv.${sp.level}${qc.season ? ` (${qc.season})` : ""}</span></button>
+          <button type="button" class="spring-seg-btn" data-active="${this.questTab === "achievements"}" data-qtab="achievements">${uiIcon("trophy", 13)}<span>终身成就 (${ach.claimedCount}/${ach.totalCount})${qc.achievements ? ` +${qc.achievements}` : ""}</span></button>
         </div>
       </div>
 
@@ -2548,7 +2564,7 @@ class BunkerGameApp {
                       </div>
                       <div class="row-meta">${esc(q.description)}</div>
                     </div>
-                    <span style="color:${q.done ? "var(--ui-state-ok)" : "var(--ui-accent-gold)"};font-weight:600">+${q.rewardPoints}</span>
+                    <span style="color:${q.done ? "var(--ui-state-ok)" : "var(--ui-accent-gold)"};font-weight:600;white-space:nowrap">${q.done ? `已领 +${q.rewardPoints}` : q.key === "checkin" ? `待签到 +${q.rewardPoints}` : `达成即发 +${q.rewardPoints}`}</span>
                   </div>`,
                 )
                 .join("")}
@@ -3036,8 +3052,9 @@ class BunkerGameApp {
     const b = data.bunker;
     const oc = this.getOverclock();
     const readyExps = b.expeditions.active.filter((a) => a.ready);
-    const unchecked = !(data.quests.find((q) => q.key === "checkin")?.done ?? false);
-    const todoCount = (unchecked ? 1 : 0) + b.season.claimableCount + b.achievements.claimableCount;
+    const qc = this.getQuestClaimCounts(data);
+    const unchecked = qc.daily > 0;
+    const todoCount = qc.total;
     const favVip = this.ranking?.favoriteVipId ? b.vips.find((v) => v.id === this.ranking?.favoriteVipId) : null;
 
     card.innerHTML = `
