@@ -605,6 +605,10 @@ input:focus-visible {
   place-items: center;
 }
 
+.dock-badge[hidden] {
+  display: none !important;
+}
+
 .hud-bottom-right {
   justify-self: end;
   pointer-events: auto;

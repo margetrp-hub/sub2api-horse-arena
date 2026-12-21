@@ -1946,15 +1946,18 @@ export function createEngagementStore({ filePath = "" } = {}) {
     return { count, spentPoints, spentTickets, rewards, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
 
-  function greetAiVip(userKey, vipId, useInvite = false, displayName = "", now = new Date(), isFavoriteModel = false) {
+  function greetAiVip(userKey, vipId, useInvite = false, displayName = "", now = new Date(), isFavoriteModel = false, count = 1) {
     const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
     if (!def) throw httpError("未知 AI 天团访客", "unknown_vip");
     const day = shanghaiDayKey(now);
     const user = ensureUser(userKey, displayName, now.getTime());
     const daily = ensureDaily(user, day);
+    const reqCount = useInvite ? Math.min(50, Math.max(1, Math.floor(Number(count) || 1))) : 1;
+    let actual = 1;
     if (useInvite) {
       if (user.bunker.vipInvites < 1) throw httpError("VIP 邀请函不足", "no_invites");
-      user.bunker.vipInvites -= 1;
+      actual = Math.min(reqCount, user.bunker.vipInvites);
+      user.bunker.vipInvites -= actual;
     } else {
       if (Number(daily.randomVipGreets || 0) >= MAX_DAILY_RANDOM_VIP_GREETS) {
         throw httpError(`今日偶遇接待已达上限（${MAX_DAILY_RANDOM_VIP_GREETS}/${MAX_DAILY_RANDOM_VIP_GREETS}），可使用邀请函继续接待`, "vip_greet_daily_cap");
@@ -1964,37 +1967,52 @@ export function createEngagementStore({ filePath = "" } = {}) {
     const metrics = computeBunkerMetrics(user.bunker, now.getTime());
     const favMult = isFavoriteModel ? 1.5 : 1.0;
     const mult = (1 + Number(metrics._bonuses.vipBonusPct || 0) / 100) * favMult;
-    const pts = Math.round(def.rewardPoints * mult);
+    let pts = Math.round(def.rewardPoints * mult) * actual;
     addPoints(user, pts);
-    addSeasonXp(user, isFavoriteModel ? 35 : 25);
-    user.bunker.vipsMet[def.id] = Number(user.bunker.vipsMet[def.id] || 0) + 1;
-    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + (isFavoriteModel ? 40 : 20);
-    user.bunker.stats.vipsTotal += 1;
+    addSeasonXp(user, (isFavoriteModel ? 35 : 25) * actual);
+    user.bunker.vipsMet[def.id] = Number(user.bunker.vipsMet[def.id] || 0) + actual;
+    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + (isFavoriteModel ? 40 : 20) * actual;
+    user.bunker.stats.vipsTotal += actual;
 
     let extra = "";
     if (def.tickets) {
-      user.bunker.gacha.tickets += def.tickets;
-      extra = `扭蛋币 +${def.tickets}`;
+      const totalTickets = def.tickets * actual;
+      user.bunker.gacha.tickets += totalTickets;
+      extra = `扭蛋币 +${totalTickets}`;
     } else if (def.invites) {
-      user.bunker.vipInvites += def.invites;
-      extra = `VIP 邀请函 +${def.invites}`;
+      if (!useInvite) {
+        user.bunker.vipInvites += def.invites;
+        extra = `VIP 邀请函 +${def.invites}`;
+      } else {
+        const bonusPts = 12 * actual;
+        addPoints(user, bonusPts);
+        pts += bonusPts;
+        extra = `粮仓补给 +${bonusPts} 积分`;
+      }
     } else if (def.grantChip) {
       const pool = CHIP_CATALOG.filter((c) => c.rarity === "R" || c.rarity === "SR");
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      if (!user.bunker.chips[pick.id]) user.bunker.chips[pick.id] = { count: 1, level: 1 };
-      else user.bunker.chips[pick.id].count += 1;
-      extra = `获赠芯片「${pick.name}」`;
+      let lastName = "";
+      for (let i = 0; i < actual; i++) {
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        if (!user.bunker.chips[pick.id]) user.bunker.chips[pick.id] = { count: 1, level: 1 };
+        else user.bunker.chips[pick.id].count += 1;
+        lastName = pick.name;
+      }
+      extra = actual === 1 ? `获赠芯片「${lastName}」` : `获赠 ${actual} 枚随机芯片`;
     } else if (def.buffPct) {
       const buffedPct = Math.round(def.buffPct * (1 + (user.bunker.relics.relic_troupe || 0) * 0.1));
       user.bunker.activeVipBuffPct = buffedPct;
-      user.bunker.activeVipBuffUntil = now.getTime() + 10 * 60 * 1000;
-      extra = `全堡产速 +${buffedPct}%（10 分钟）`;
+      const baseMs = Math.max(now.getTime(), Number(user.bunker.activeVipBuffUntil || 0));
+      const targetMs = Math.min(now.getTime() + 12 * 60 * 60 * 1000, baseMs + actual * 10 * 60 * 1000);
+      user.bunker.activeVipBuffUntil = targetMs;
+      const remMins = Math.ceil((targetMs - now.getTime()) / 60000);
+      extra = `全堡产速 +${buffedPct}%（累计 ${remMins} 分钟）`;
     }
     if (isFavoriteModel) {
       extra = extra ? `${extra}，主力模型双倍羁绊` : "主力模型共鸣 +50% 积分与双倍羁绊";
     }
     persist();
-    return { vipId: def.id, name: def.name, awardedPoints: pts, extra, favoriteMatch: Boolean(isFavoriteModel), balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
+    return { vipId: def.id, name: def.name, invitedCount: actual, awardedPoints: pts, extra, favoriteMatch: Boolean(isFavoriteModel), balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
 
   function claimStationMilestone(userKey, tierId, stationTokens = 0, displayName = "", now = new Date()) {

@@ -1821,9 +1821,11 @@ class BunkerGameApp {
                         </div>
                       </div>
                       <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
-                        <div style="display:flex;gap:5px">
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
                           <button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:11px" data-vip-gift="${v.id}" ${data.bunker.vipGiftsToday >= data.bunker.maxDailyVipGifts || data.points < data.bunker.vipGiftCost ? "disabled" : ""}>${data.bunker.vipGiftsToday >= data.bunker.maxDailyVipGifts ? "今日已满" : `投喂${esc(v.favDrink.slice(-2))} (${data.bunker.vipGiftCost})`}</button>
                           <button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:11px" data-vip-summon="${v.id}" ${data.bunker.vipInvites > 0 ? "" : "disabled"}>邀请入场</button>
+                          ${data.bunker.vipInvites >= 5 ? `<button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:11px" data-vip-batch="${v.id}" data-count="5">连邀 ×5</button>` : ""}
+                          ${data.bunker.vipInvites >= 2 ? `<button type="button" class="action-btn is-cyan" style="height:28px;padding:0 8px;font-size:11px" data-vip-batch="${v.id}" data-count="${Math.min(data.bunker.vipInvites, 50)}">全用 ×${Math.min(data.bunker.vipInvites, 50)}</button>` : ""}
                         </div>
                         <button type="button" class="action-btn ${v.isAdvisor ? "is-cyan" : "is-ghost"}" style="height:27px;padding:0 8px;font-size:11px;width:100%" data-vip-advisor="${v.id}" ${v.canSignAdvisor ? "" : "disabled"}>
                           ${v.isAdvisor ? "解除驻场顾问" : v.canSignAdvisor ? "签约 B1 首席顾问" : `差 ${Math.max(1, 3 - v.affinityLevel)} 级签约顾问`}
@@ -1962,6 +1964,33 @@ class BunkerGameApp {
           this.sound.playCoin();
           this.showToast(`${spawned.name} 已乘黄铜电梯入场，点击人物即可接待领奖`);
         }
+      });
+    });
+    bodyEl.querySelectorAll<HTMLButtonElement>("[data-vip-batch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const vipId = btn.dataset.vipBatch!;
+        const count = Math.max(1, Number(btn.dataset.count || 1));
+        const isFav = this.ranking?.favoriteVipId === vipId;
+        const origin = this.captureAnchorPoint(btn);
+        btn.disabled = true;
+        void this.gateway.greetAiVip(vipId, true, isFav, count).then((res) => {
+          this.appData = res.data;
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`vip:${vipId}`);
+            spawnFloatingDelta(this.root, origin, `连邀 ×${res.invitedCount}  +${res.awarded} 积分`, "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", Math.min(12, 4 + res.invitedCount), "gold");
+            this.canvas.summonAiVip(vipId, false);
+            this.showToast(
+              `已一键招待「${res.name}」×${res.invitedCount}，获得 +${res.awarded} 积分${res.extra ? `，${res.extra}` : ""}`,
+            );
+          } else {
+            this.showToast(res.extra || "批量邀请失败");
+          }
+          this.syncCanvas();
+          this.updateHud();
+          this.renderPanel();
+        });
       });
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-vip-gift]").forEach((btn) => {

@@ -578,7 +578,7 @@ export function createApp(
             return;
           }
           if (normalizedPath === "/api/bunker/vip/greet") {
-            jsonResponse(res, 200, { success: true, data: engagement.greetAiVip(actorKey, body?.vipId, Boolean(body?.useInvite), actorName, new Date(), Boolean(body?.isFavoriteModel)) });
+            jsonResponse(res, 200, { success: true, data: engagement.greetAiVip(actorKey, body?.vipId, Boolean(body?.useInvite), actorName, new Date(), Boolean(body?.isFavoriteModel), Number(body?.count || 1)) });
             return;
           }
           if (normalizedPath === "/api/bunker/milestone/claim") {

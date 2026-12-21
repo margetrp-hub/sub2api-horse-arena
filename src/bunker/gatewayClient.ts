@@ -1533,50 +1533,68 @@ export class BunkerGatewayClient {
     vipId: string,
     useInvite = false,
     isFavoriteModel = false,
-  ): Promise<{ ok: boolean; awarded: number; extra: string; name: string; data: BunkerAppData }> {
+    count = 1,
+  ): Promise<{ ok: boolean; invitedCount: number; awarded: number; extra: string; name: string; data: BunkerAppData }> {
+    const reqCount = useInvite ? Math.min(50, Math.max(1, Math.floor(count || 1))) : 1;
     if (this.supportsServerBunker) {
-      const { ok, body } = await this.postBunker("/api/v1/game/bunker/vip/greet", { vipId, useInvite, isFavoriteModel });
-      if (!ok) return { ok: false, awarded: 0, extra: String(body.message || "接待失败"), name: "", data: await this.fetchBunker() };
+      const { ok, body } = await this.postBunker("/api/v1/game/bunker/vip/greet", { vipId, useInvite, isFavoriteModel, count: reqCount });
+      if (!ok) return { ok: false, invitedCount: 0, awarded: 0, extra: String(body.message || "接待失败"), name: "", data: await this.fetchBunker() };
       const d = body.data as Record<string, unknown>;
-      return { ok: true, awarded: Number(d.awardedPoints || 0), extra: String(d.extra || ""), name: String(d.name || ""), data: this.mapServerView(d.engagement as Record<string, unknown>) };
+      return { ok: true, invitedCount: Number(d.invitedCount || reqCount), awarded: Number(d.awardedPoints || 0), extra: String(d.extra || ""), name: String(d.name || ""), data: this.mapServerView(d.engagement as Record<string, unknown>) };
     }
     const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
-    if (!def) return { ok: false, awarded: 0, extra: "未知访客", name: "", data: this.buildLocalAppData() };
+    if (!def) return { ok: false, invitedCount: 0, awarded: 0, extra: "未知访客", name: "", data: this.buildLocalAppData() };
+    let actual = 1;
     if (useInvite) {
-      if (this.local.vipInvites < 1) return { ok: false, awarded: 0, extra: "VIP 邀请函不足", name: def.name, data: this.buildLocalAppData() };
-      this.local.vipInvites -= 1;
+      if (this.local.vipInvites < 1) return { ok: false, invitedCount: 0, awarded: 0, extra: "VIP 邀请函不足", name: def.name, data: this.buildLocalAppData() };
+      actual = Math.min(reqCount, this.local.vipInvites);
+      this.local.vipInvites -= actual;
     }
     const bonusPct = (this.local.tech.vip_magnet || 0) * 10 + (this.local.relics.relic_troupe || 0) * 12;
-    const pts = Math.round(def.rewardPoints * (1 + bonusPct / 100) * (isFavoriteModel ? 1.5 : 1));
+    let pts = Math.round(def.rewardPoints * (1 + bonusPct / 100) * (isFavoriteModel ? 1.5 : 1)) * actual;
     this.addLocalPoints(pts);
-    this.addLocalSeasonXp(isFavoriteModel ? 35 : 25);
-    this.local.vipsMet[def.id] = (this.local.vipsMet[def.id] || 0) + 1;
-    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + (isFavoriteModel ? 40 : 20);
-    this.local.stats.vipsTotal += 1;
+    this.addLocalSeasonXp((isFavoriteModel ? 35 : 25) * actual);
+    this.local.vipsMet[def.id] = (this.local.vipsMet[def.id] || 0) + actual;
+    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + (isFavoriteModel ? 40 : 20) * actual;
+    this.local.stats.vipsTotal += actual;
     let extra = "";
     if (def.id === "cmei" || def.id === "doubao") {
-      this.local.gacha.tickets += 1;
-      extra = "扭蛋币 +1";
+      this.local.gacha.tickets += actual;
+      extra = `扭蛋币 +${actual}`;
     } else if (def.id === "dafeiyu") {
-      this.local.vipInvites += 1;
-      extra = "VIP 邀请函 +1";
+      if (!useInvite) {
+        this.local.vipInvites += 1;
+        extra = "VIP 邀请函 +1";
+      } else {
+        const bonusPts = 12 * actual;
+        this.addLocalPoints(bonusPts);
+        pts += bonusPts;
+        extra = `粮仓补给 +${bonusPts} 积分`;
+      }
     } else if (def.id === "luna-lab" || def.id === "kmei") {
       const pool = CHIP_CATALOG.filter((c) => c.rarity === "R" || c.rarity === "SR");
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      if (!this.local.chips[pick.id]) this.local.chips[pick.id] = { count: 1, level: 1 };
-      else this.local.chips[pick.id].count += 1;
-      extra = `获赠芯片「${pick.name}」`;
+      let lastName = "";
+      for (let i = 0; i < actual; i++) {
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        if (!this.local.chips[pick.id]) this.local.chips[pick.id] = { count: 1, level: 1 };
+        else this.local.chips[pick.id].count += 1;
+        lastName = pick.name;
+      }
+      extra = actual === 1 ? `获赠芯片「${lastName}」` : `获赠 ${actual} 枚随机芯片`;
     } else if (def.id === "hajimi" || def.id === "gmei") {
       const pct = Math.round((def.id === "hajimi" ? 30 : 25) * (1 + (this.local.relics.relic_troupe || 0) * 0.1));
       this.local.activeVipBuffPct = pct;
-      this.local.activeVipBuffUntil = Date.now() + 10 * 60 * 1000;
-      extra = `全堡产速 +${pct}%（10 分钟）`;
+      const baseMs = Math.max(Date.now(), this.local.activeVipBuffUntil || 0);
+      const targetMs = Math.min(Date.now() + 12 * 60 * 60 * 1000, baseMs + actual * 10 * 60 * 1000);
+      this.local.activeVipBuffUntil = targetMs;
+      const remMins = Math.ceil((targetMs - Date.now()) / 60000);
+      extra = `全堡产速 +${pct}%（累计 ${remMins} 分钟）`;
     }
     if (isFavoriteModel) {
       extra = extra ? `${extra}，主力模型双倍羁绊` : "主力模型共鸣 +50% 积分与双倍羁绊";
     }
     saveLocal(this.local);
-    return { ok: true, awarded: pts, extra, name: def.name, data: this.buildLocalAppData() };
+    return { ok: true, invitedCount: actual, awarded: pts, extra, name: def.name, data: this.buildLocalAppData() };
   }
 
   async claimMilestone(tierId: string, stationTokens: number): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
