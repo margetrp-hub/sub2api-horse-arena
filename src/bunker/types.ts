@@ -296,8 +296,9 @@ export interface FeverState {
   remainingSec: number;
   multiplier: number;
   stressTestsToday: number;
+  maxDailyStressTests: number;
   freeAvailable: boolean;
-  nextCost: number;
+  nextCost: number | null;
 }
 
 export interface AlchemyPillDef {
@@ -329,8 +330,10 @@ export interface AlchemyState {
 export interface WeeklyWonderTierState {
   tier: number;
   target: number;
+  minContrib: number;
   rewardSummary: string;
   reached: boolean;
+  contribMet: boolean;
   claimed: boolean;
   claimable: boolean;
 }
@@ -339,6 +342,8 @@ export interface WeeklyWonderState {
   weekKey: string;
   progress: number;
   myContributed: number;
+  contributesToday: number;
+  maxDailyContributes: number;
   contributeCost: number;
   globalYieldPct: number;
   tiers: WeeklyWonderTierState[];
@@ -401,8 +406,11 @@ export interface StationMilestoneState {
   id: string;
   label: string;
   targetTokens: number;
+  minProsperity: number;
   rewardSummary: string;
   reached: boolean;
+  prosperityMet: boolean;
+  claimable: boolean;
   claimed: boolean;
 }
 
@@ -459,6 +467,9 @@ export interface BunkerOverview {
   expeditions: ExpeditionsState;
   achievements: AchievementsState;
   advisorVipId: string;
+  vipGiftCost: number;
+  vipGiftsToday: number;
+  maxDailyVipGifts: number;
   fever: FeverState;
   chipSets: ChipSetResonanceState[];
   synergies: CrewSynergyState[];

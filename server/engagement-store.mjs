@@ -4,10 +4,10 @@ import path from "node:path";
 export const PRACTICE_PASS_SCORE = 500;
 export const BOSS_POKE_THRESHOLD = 10;
 export const MAX_DAILY_EVENTS = 15;
-export const GACHA_SINGLE_COST = 20;
-export const GACHA_TEN_COST = 180;
+export const GACHA_SINGLE_COST = 60;
+export const GACHA_TEN_COST = 540;
 export const SEASON_MAX_LEVEL = 30;
-export const SEASON_XP_PER_LEVEL = 100;
+export const SEASON_XP_PER_LEVEL = 300;
 
 export const DECOR_CATALOG = [
   { id: "orange_cat", label: "沙发招财橘猫", slot: "pet", cost: 0, unlockHint: "B3 茶水间常驻店宠" },
@@ -28,7 +28,7 @@ export const BUNKER_FLOORS = [
     tint: "",
     unlockCost: 0,
     maxLevel: 10,
-    upgradeCosts: [25, 45, 75, 120, 190, 290, 440, 660, 980],
+    upgradeCosts: [65, 130, 240, 420, 720, 1200, 1950, 3100, 4900],
     tierNames: ["街角铁门", "暖木算力亭", "黄铜接待亭", "秋枫灯亭", "算力门厅", "全息驿站", "霓虹哨塔", "黄金穹顶", "算力地标", "传奇总部"],
     yieldPerLevel: 2,
   },
@@ -41,7 +41,7 @@ export const BUNKER_FLOORS = [
     tint: "",
     unlockCost: 0,
     maxLevel: 10,
-    upgradeCosts: [30, 55, 95, 155, 245, 380, 580, 880, 1300],
+    upgradeCosts: [75, 150, 280, 490, 840, 1400, 2300, 3650, 5800],
     tierNames: ["红砖初创室", "暖木工位厅", "拱顶指挥部", "黄铜调度厅", "多核协作舱", "极客战略厅", "全息作战室", "超频总控部", "旗舰指令厅", "黄金中枢殿"],
     yieldPerLevel: 5,
   },
@@ -52,9 +52,9 @@ export const BUNKER_FLOORS = [
     subtitle: "铜管蒸汽与高密算力机柜",
     roomTheme: "b2",
     tint: "",
-    unlockCost: 20,
+    unlockCost: 0,
     maxLevel: 10,
-    upgradeCosts: [35, 65, 115, 190, 300, 470, 720, 1100, 1650],
+    upgradeCosts: [90, 180, 330, 580, 1000, 1680, 2750, 4400, 7000],
     tierNames: ["风冷旧机柜", "双排机柜阵", "铜管液冷室", "蓝光冷却舱", "超导散热环", "高压算力墙", "万卡集束 bay", "极寒液冷核", "恒星散热阵", "无限算力炉"],
     yieldPerLevel: 8,
   },
@@ -65,9 +65,9 @@ export const BUNKER_FLOORS = [
     subtitle: "冰红茶吧台与扭蛋猫咖",
     roomTheme: "b3",
     tint: "",
-    unlockCost: 35,
+    unlockCost: 120,
     maxLevel: 10,
-    upgradeCosts: [45, 85, 145, 240, 380, 600, 920, 1400, 2100],
+    upgradeCosts: [125, 250, 460, 810, 1380, 2300, 3800, 6100, 9600],
     tierNames: ["泡面补给角", "冰茶小吧台", "橘猫咖啡厅", "扭蛋游戏角", "暖木酒廊", "复古街机厅", "星光猫咖馆", "黑胶音乐吧", "奢华休整层", "永恒摸鱼殿"],
     yieldPerLevel: 12,
   },
@@ -78,9 +78,9 @@ export const BUNKER_FLOORS = [
     subtitle: "凿岩钻机与黄金算力岩脉",
     roomTheme: "deep",
     tint: "",
-    unlockCost: 55,
+    unlockCost: 380,
     maxLevel: 10,
-    upgradeCosts: [60, 110, 190, 310, 500, 780, 1200, 1850, 2800],
+    upgradeCosts: [185, 360, 660, 1160, 1980, 3300, 5400, 8700, 13800],
     tierNames: ["木桩探矿道", "蒸汽凿岩井", "黄金矿脉区", "双机掘进坑", "晶石精炼站", "高压共振矿", "深地富矿床", "赤金晶矿库", "地幔开采站", "源晶宝库"],
     yieldPerLevel: 17,
   },
@@ -91,9 +91,9 @@ export const BUNKER_FLOORS = [
     subtitle: "深冷蓝光与高频张量实验",
     roomTheme: "b2",
     tint: "rgba(38, 178, 224, 0.16)",
-    unlockCost: 120,
+    unlockCost: 1050,
     maxLevel: 10,
-    upgradeCosts: [90, 165, 285, 465, 740, 1160, 1800, 2750, 4200],
+    upgradeCosts: [280, 540, 980, 1720, 2950, 4900, 8000, 12800, 20400],
     tierNames: ["液氮冷雾舱", "零下超频台", "蓝晶谐振室", "超导试验场", "冰核机柜阵", "极低温中枢", "量子冷却库", "绝对零度湾", "冰晶超算舱", "永恒超频核"],
     yieldPerLevel: 25,
   },
@@ -104,9 +104,9 @@ export const BUNKER_FLOORS = [
     subtitle: "百亿参数调优与暖木炼丹炉",
     roomTheme: "b1",
     tint: "rgba(232, 146, 56, 0.14)",
-    unlockCost: 240,
+    unlockCost: 2600,
     maxLevel: 10,
-    upgradeCosts: [130, 240, 415, 680, 1080, 1700, 2650, 4050, 6200],
+    upgradeCosts: [420, 810, 1480, 2600, 4450, 7400, 12000, 19200, 30500],
     tierNames: ["微调试验台", "琥珀炼丹炉", "梯度蒸馏室", "多模态工坊", "参数锻造厅", "千亿训练 bay", "权重结晶库", "涌现观测室", "智慧熔炉厅", "大统一炼丹殿"],
     yieldPerLevel: 36,
   },
@@ -117,9 +117,9 @@ export const BUNKER_FLOORS = [
     subtitle: "紫金晶岩与深层储能库",
     roomTheme: "deep",
     tint: "rgba(154, 88, 224, 0.18)",
-    unlockCost: 460,
+    unlockCost: 6200,
     maxLevel: 10,
-    upgradeCosts: [190, 350, 600, 990, 1580, 2480, 3850, 5900, 9000],
+    upgradeCosts: [650, 1250, 2280, 4000, 6800, 11400, 18500, 29600, 47000],
     tierNames: ["紫晶探矿库", "暗能采集井", "重力井矿bay", "虚空晶石阵", "反物质熔舱", "暗纹保险库", "星尘聚能窟", "高维晶矿脉", "奇点储能室", "暗金圣库"],
     yieldPerLevel: 52,
   },
@@ -130,9 +130,9 @@ export const BUNKER_FLOORS = [
     subtitle: "光子互联与量子比特阵列",
     roomTheme: "b2",
     tint: "rgba(64, 214, 186, 0.16)",
-    unlockCost: 850,
+    unlockCost: 14500,
     maxLevel: 10,
-    upgradeCosts: [280, 515, 880, 1450, 2320, 3650, 5650, 8650, 13200],
+    upgradeCosts: [1000, 1920, 3500, 6150, 10500, 17500, 28500, 45500, 72000],
     tierNames: ["量子位初阵", "纠缠光路舱", "叠加态机房", "张量矩阵厅", "光子总控湾", "超弦计算室", "波函数圣堂", "量子霸权核", "时空推演殿", "无限并行圣殿"],
     yieldPerLevel: 75,
   },
@@ -143,9 +143,9 @@ export const BUNKER_FLOORS = [
     subtitle: "赤金恒星熔炉与无限供能",
     roomTheme: "deep",
     tint: "rgba(235, 114, 48, 0.18)",
-    unlockCost: 1550,
+    unlockCost: 32000,
     maxLevel: 10,
-    upgradeCosts: [410, 750, 1290, 2120, 3400, 5350, 8300, 12700, 19500],
+    upgradeCosts: [1550, 2980, 5400, 9500, 16200, 27000, 44000, 70000, 110000],
     tierNames: ["微型聚变环", "赤焰能量井", "日冕采能 bay", "恒星磁约束", "熔金热能库", "戴森环雏形", "超新星反应舱", "双星供能炉", "恒星引擎核", "微缩戴森球"],
     yieldPerLevel: 110,
   },
@@ -156,9 +156,9 @@ export const BUNKER_FLOORS = [
     subtitle: "深空算力中继与银河总控",
     roomTheme: "b3",
     tint: "rgba(86, 166, 255, 0.16)",
-    unlockCost: 2800,
+    unlockCost: 72000,
     maxLevel: 10,
-    upgradeCosts: [600, 1100, 1900, 3120, 5000, 7850, 12200, 18600, 28500],
+    upgradeCosts: [2400, 4600, 8400, 14800, 25200, 42000, 68000, 108000, 170000],
     tierNames: ["深空信号基", "轨道停泊舱", "曲率通讯台", "星图酒廊港", "跃迁中继核", "星际网关 bay", "银河调度港", "文明灯塔台", "方舟指挥舰", "宇宙算力母港"],
     yieldPerLevel: 165,
   },
@@ -167,14 +167,14 @@ export const BUNKER_FLOORS = [
 export const CREW_CATALOG = [
   { id: "wrench_qiang", name: "扳手阿强", role: "运维工程师", rarity: "R", spriteRow: 0, specialtyFloor: "b2", specialtyBonus: 25, recruitCost: 0, trait: "液冷老手" },
   { id: "tea_ju", name: "冰茶小橘", role: "茶水补给员", rarity: "R", spriteRow: 1, specialtyFloor: "b3", specialtyBonus: 25, recruitCost: 0, trait: "冰茶续命" },
-  { id: "drill_zhuang", name: "钻头大壮", role: "深井掘进手", rarity: "R", spriteRow: 2, specialtyFloor: "b4", specialtyBonus: 25, recruitCost: 40, trait: "岩脉爆破" },
-  { id: "code_xiaoma", name: "摸鱼码农马", role: "全栈值班员", rarity: "R", spriteRow: 0, specialtyFloor: "b1", specialtyBonus: 28, recruitCost: 45, trait: "手速如飞" },
-  { id: "cryo_chen", name: "液氮陈工", role: "低温超频师", rarity: "SR", spriteRow: 0, specialtyFloor: "b5", specialtyBonus: 36, recruitCost: 95, trait: "极寒调优" },
-  { id: "alch_laoma", name: "炼丹老马", role: "首席炼丹师", rarity: "SR", spriteRow: 1, specialtyFloor: "b6", specialtyBonus: 38, recruitCost: 125, trait: "零 429 体质" },
-  { id: "vault_guard", name: "暗金守卫马", role: "金库总巡查", rarity: "SR", spriteRow: 2, specialtyFloor: "b7", specialtyBonus: 40, recruitCost: 160, trait: "紫晶寻脉" },
-  { id: "tensor_sage", name: "张量学霸马", role: "量子架构师", rarity: "SSR", spriteRow: 0, specialtyFloor: "b8", specialtyBonus: 48, recruitCost: 260, trait: "并行奇才" },
-  { id: "dyson_chief", name: "炉心熔铸长", role: "恒星能源官", rarity: "SSR", spriteRow: 2, specialtyFloor: "b9", specialtyBonus: 52, recruitCost: 340, trait: "熔炉增压" },
-  { id: "star_admiral", name: "星际总工长", role: "传奇总控官", rarity: "SSR", spriteRow: 1, specialtyFloor: "b10", specialtyBonus: 58, recruitCost: 480, trait: "全层共鸣王" },
+  { id: "drill_zhuang", name: "钻头大壮", role: "深井掘进手", rarity: "R", spriteRow: 2, specialtyFloor: "b4", specialtyBonus: 25, recruitCost: 140, trait: "岩脉爆破" },
+  { id: "code_xiaoma", name: "摸鱼码农马", role: "全栈值班员", rarity: "R", spriteRow: 0, specialtyFloor: "b1", specialtyBonus: 28, recruitCost: 180, trait: "手速如飞" },
+  { id: "cryo_chen", name: "液氮陈工", role: "低温超频师", rarity: "SR", spriteRow: 0, specialtyFloor: "b5", specialtyBonus: 36, recruitCost: 420, trait: "极寒调优" },
+  { id: "alch_laoma", name: "炼丹老马", role: "首席炼丹师", rarity: "SR", spriteRow: 1, specialtyFloor: "b6", specialtyBonus: 38, recruitCost: 720, trait: "零 429 体质" },
+  { id: "vault_guard", name: "暗金守卫马", role: "金库总巡查", rarity: "SR", spriteRow: 2, specialtyFloor: "b7", specialtyBonus: 40, recruitCost: 1200, trait: "紫晶寻脉" },
+  { id: "tensor_sage", name: "张量学霸马", role: "量子架构师", rarity: "SSR", spriteRow: 0, specialtyFloor: "b8", specialtyBonus: 48, recruitCost: 2400, trait: "并行奇才" },
+  { id: "dyson_chief", name: "炉心熔铸长", role: "恒星能源官", rarity: "SSR", spriteRow: 2, specialtyFloor: "b9", specialtyBonus: 52, recruitCost: 4200, trait: "熔炉增压" },
+  { id: "star_admiral", name: "星际总工长", role: "传奇总控官", rarity: "SSR", spriteRow: 1, specialtyFloor: "b10", specialtyBonus: 58, recruitCost: 7200, trait: "全层共鸣王" },
 ];
 
 const STAR_SHARDS = [0, 2, 4, 6, 10];
@@ -220,18 +220,19 @@ export const ALCHEMY_RECIPES = [
 ];
 
 export const WONDER_TIERS = [
-  { tier: 1, target: 1000, points: 80, tickets: 1, starCores: 0, yieldPct: 5, rewardSummary: "80 积分 + 1 扭蛋币 + 全服本周 +5% 产速" },
-  { tier: 2, target: 3500, points: 180, tickets: 2, starCores: 1, yieldPct: 10, rewardSummary: "180 积分 + 2 扭蛋币 + 1 星核 + 全服本周 +10% 产速" },
-  { tier: 3, target: 8000, points: 360, tickets: 4, starCores: 2, yieldPct: 18, rewardSummary: "360 积分 + 4 扭蛋币 + 2 星核 + 全服本周 +18% 产速" },
+  { tier: 1, target: 2500, minContrib: 120, points: 90, tickets: 1, starCores: 0, yieldPct: 5, rewardSummary: "90 积分 + 1 扭蛋币 + 全服本周 +5% 产速" },
+  { tier: 2, target: 7500, minContrib: 360, points: 180, tickets: 2, starCores: 1, yieldPct: 10, rewardSummary: "180 积分 + 2 扭蛋币 + 1 星核 + 全服本周 +10% 产速" },
+  { tier: 3, target: 18000, minContrib: 900, points: 320, tickets: 3, starCores: 1, yieldPct: 15, rewardSummary: "320 积分 + 3 扭蛋币 + 1 星核 + 全服本周 +15% 产速" },
+  { tier: 4, target: 40000, minContrib: 1800, points: 550, tickets: 4, starCores: 2, yieldPct: 22, rewardSummary: "550 积分 + 4 扭蛋币 + 2 星核 + 全服本周 +22% 产速" },
 ];
 
 export const TECH_CATALOG = [
-  { id: "drilling", name: "地质钻探学", desc: "降低所有楼层开挖与升级消耗", maxLevel: 10, baseCost: 35, costMult: 1.52, perLevelLabel: "建造成本 -3%/级" },
-  { id: "battery", name: "离线蓄能电池", desc: "延长离线放置收益累计上限", maxLevel: 10, baseCost: 30, costMult: 1.48, perLevelLabel: "离线蓄能 +1.5h/级" },
-  { id: "compound", name: "算力复利调度", desc: "全局提升全部已开挖楼层产速", maxLevel: 10, baseCost: 45, costMult: 1.58, perLevelLabel: "全堡产出 +8%/级" },
-  { id: "elevator", name: "黄铜电梯提速", desc: "提高全部在岗小马的岗位共鸣效率", maxLevel: 10, baseCost: 40, costMult: 1.52, perLevelLabel: "岗位共鸣 +5%/级" },
-  { id: "vip_magnet", name: "天团引力信标", desc: "提升 AI 天团串门接待积分与收益", maxLevel: 10, baseCost: 35, costMult: 1.5, perLevelLabel: "天团奖励 +10%/级" },
-  { id: "gacha_luck", name: "扭蛋欧皇磁铁", desc: "提升 B3 扭蛋机 SR 与 SSR 掉率", maxLevel: 10, baseCost: 50, costMult: 1.55, perLevelLabel: "高阶掉率 +1.2%/级" },
+  { id: "drilling", name: "地质钻探学", desc: "降低所有楼层开挖与升级消耗", maxLevel: 10, baseCost: 85, costMult: 1.64, perLevelLabel: "建造成本 -3%/级" },
+  { id: "battery", name: "离线蓄能电池", desc: "延长离线放置收益累计上限", maxLevel: 10, baseCost: 70, costMult: 1.6, perLevelLabel: "离线蓄能 +1.5h/级" },
+  { id: "compound", name: "算力复利调度", desc: "全局提升全部已开挖楼层产速", maxLevel: 10, baseCost: 110, costMult: 1.68, perLevelLabel: "全堡产出 +8%/级" },
+  { id: "elevator", name: "黄铜电梯提速", desc: "提高全部在岗小马的岗位共鸣效率", maxLevel: 10, baseCost: 95, costMult: 1.64, perLevelLabel: "岗位共鸣 +5%/级" },
+  { id: "vip_magnet", name: "天团引力信标", desc: "提升 AI 天团串门接待积分与收益", maxLevel: 10, baseCost: 85, costMult: 1.62, perLevelLabel: "天团奖励 +10%/级" },
+  { id: "gacha_luck", name: "扭蛋欧皇磁铁", desc: "提升 B3 扭蛋机 SR 与 SSR 掉率", maxLevel: 10, baseCost: 120, costMult: 1.66, perLevelLabel: "高阶掉率 +1.2%/级" },
 ];
 
 export const AI_SQUAD_CATALOG = [
@@ -246,12 +247,12 @@ export const AI_SQUAD_CATALOG = [
 ];
 
 export const STATION_MILESTONES = [
-  { id: "ms_5m", label: "全站周耗 5M", targetTokens: 5_000_000, points: 25, tickets: 1, invites: 0, rewardSummary: "25 积分 + 1 扭蛋币" },
-  { id: "ms_20m", label: "全站周耗 20M", targetTokens: 20_000_000, points: 45, tickets: 1, invites: 1, rewardSummary: "45 积分 + 1 扭蛋币 + 1 邀请函" },
-  { id: "ms_60m", label: "全站周耗 60M", targetTokens: 60_000_000, points: 75, tickets: 2, invites: 1, rewardSummary: "75 积分 + 2 扭蛋币 + 1 邀请函" },
-  { id: "ms_150m", label: "全站周耗 150M", targetTokens: 150_000_000, points: 120, tickets: 3, invites: 2, rewardSummary: "120 积分 + 3 扭蛋币 + 2 邀请函" },
-  { id: "ms_400m", label: "全站周耗 400M", targetTokens: 400_000_000, points: 180, tickets: 4, invites: 2, rewardSummary: "180 积分 + 4 扭蛋币 + 2 邀请函" },
-  { id: "ms_1b", label: "全站周耗 1B", targetTokens: 1_000_000_000, points: 300, tickets: 6, invites: 3, rewardSummary: "300 积分 + 6 扭蛋币 + 3 邀请函" },
+  { id: "ms_500m", label: "全站周耗 500M", targetTokens: 500_000_000, minProsperity: 360, points: 45, tickets: 1, invites: 0, rewardSummary: "45 积分 + 1 扭蛋币" },
+  { id: "ms_2b", label: "全站周耗 2B", targetTokens: 2_000_000_000, minProsperity: 560, points: 80, tickets: 1, invites: 1, rewardSummary: "80 积分 + 1 扭蛋币 + 1 邀请函" },
+  { id: "ms_6b", label: "全站周耗 6B", targetTokens: 6_000_000_000, minProsperity: 950, points: 130, tickets: 2, invites: 1, rewardSummary: "130 积分 + 2 扭蛋币 + 1 邀请函" },
+  { id: "ms_15b", label: "全站周耗 15B", targetTokens: 15_000_000_000, minProsperity: 1550, points: 200, tickets: 2, invites: 1, rewardSummary: "200 积分 + 2 扭蛋币 + 1 邀请函" },
+  { id: "ms_35b", label: "全站周耗 35B", targetTokens: 35_000_000_000, minProsperity: 2400, points: 320, tickets: 3, invites: 2, rewardSummary: "320 积分 + 3 扭蛋币 + 2 邀请函" },
+  { id: "ms_80b", label: "全站周耗 80B", targetTokens: 80_000_000_000, minProsperity: 3600, points: 500, tickets: 4, invites: 2, rewardSummary: "500 积分 + 4 扭蛋币 + 2 邀请函" },
 ];
 
 /** Multi-month Meta-Progression: Star Relics (cross-era permanent upgrades) */
@@ -271,15 +272,15 @@ export const EXPEDITION_CATALOG = [
     name: "管道快修巡检",
     durationSec: 15 * 60,
     durationLabel: "15 分钟",
-    points: 35,
-    seasonXp: 35,
+    points: 40,
+    seasonXp: 25,
     tickets: 0,
     invites: 0,
     starCores: 0,
     shardChance: 0.45,
     ticketChance: 0.35,
     grantChip: false,
-    summary: "35 积分 + 35 赛季经验，概率掉扭蛋币/小马碎片",
+    summary: "40 积分 + 25 赛季经验，概率掉扭蛋币/小马碎片",
     flavor: "顺手紧固了 B2 液冷铜阀，还从管道缝里摸出备用补给箱",
   },
   {
@@ -287,15 +288,15 @@ export const EXPEDITION_CATALOG = [
     name: "深岩晶石勘探",
     durationSec: 2 * 3600,
     durationLabel: "2 小时",
-    points: 115,
-    seasonXp: 80,
+    points: 130,
+    seasonXp: 60,
     tickets: 1,
     invites: 0,
     starCores: 0,
     shardChance: 0.85,
     ticketChance: 1.0,
     grantChip: false,
-    summary: "115 积分 + 1 扭蛋币 + 80 赛季经验 + 高概率碎片",
+    summary: "130 积分 + 1 扭蛋币 + 60 赛季经验 + 高概率碎片",
     flavor: "沿着金色矿脉凿出整箱高纯晶石，顺带给全队带回冰红茶",
   },
   {
@@ -303,15 +304,15 @@ export const EXPEDITION_CATALOG = [
     name: "跨站光纤押运",
     durationSec: 8 * 3600,
     durationLabel: "8 小时",
-    points: 290,
-    seasonXp: 180,
+    points: 340,
+    seasonXp: 120,
     tickets: 2,
     invites: 1,
     starCores: 1,
     shardChance: 1.0,
     ticketChance: 1.0,
     grantChip: false,
-    summary: "290 积分 + 2 扭蛋币 + 1 邀请函 + 1 星核 + 180 经验",
+    summary: "340 积分 + 2 扭蛋币 + 1 邀请函 + 1 星核 + 120 经验",
     flavor: "连夜打通 Sub2API 高速干线，满载加密晶块与星核平安返航",
   },
   {
@@ -319,15 +320,15 @@ export const EXPEDITION_CATALOG = [
     name: "异界大模型淘金",
     durationSec: 24 * 3600,
     durationLabel: "24 小时",
-    points: 720,
-    seasonXp: 360,
+    points: 860,
+    seasonXp: 220,
     tickets: 4,
     invites: 1,
     starCores: 2,
     shardChance: 1.0,
     ticketChance: 1.0,
     grantChip: true,
-    summary: "720 积分 + 4 扭蛋币 + 2 星核 + 必得增益芯片 + 360 经验",
+    summary: "860 积分 + 4 扭蛋币 + 2 星核 + 必得增益芯片 + 220 经验",
     flavor: "在万亿参数星云深处满载而归，抱回稀有芯片与高能星核",
   },
 ];
@@ -379,13 +380,23 @@ const EVENT_REWARDS = {
 };
 
 export const MAX_DAILY_NEIGHBOR_HELPS = 3;
-export const STRESS_TEST_COST = 30;
-export const VIP_GIFT_COST = 25;
-export const ALCHEMY_COST = 30;
-export const MAX_DAILY_ALCHEMY = 6;
-export const WONDER_CONTRIBUTE_COST = 25;
+export const MAX_DAILY_STRESS_TESTS = 3;
+export const STRESS_TEST_COSTS = [0, 120, 260];
+export const VIP_GIFT_COST = 80;
+export const MAX_DAILY_VIP_GIFTS = 3;
+export const MAX_DAILY_RANDOM_VIP_GREETS = 6;
+export const MAX_DAILY_ALCHEMY = 3;
+export const ALCHEMY_COSTS = [0, 90, 180];
+export const MAX_DAILY_WONDER_CONTRIBS = 5;
+export const WONDER_CONTRIBUTE_COST = 60;
+const CHIP_UPGRADE_COSTS = [0, 120, 280, 620, 1300];
 
-const AFFINITY_THRESHOLDS = [0, 25, 60, 110, 175, 255, 350, 460, 590, 740];
+const AFFINITY_THRESHOLDS = [0, 35, 100, 190, 305, 445, 610, 800, 1015, 1255];
+
+export function computeWonderTokenBoost(stationTokens = 0) {
+  const m = Math.max(0, Number(stationTokens) || 0) / 1_000_000;
+  return Math.min(14000, Math.floor(Math.sqrt(m) * 85));
+}
 
 export function affinityProgressForXp(xp = 0) {
   let lv = 1;
@@ -769,12 +780,11 @@ export function computeBunkerMetrics(
     };
   });
 
-  const chipUpgradeCosts = [0, 35, 75, 140, 260];
   const chipList = CHIP_CATALOG.map((def) => {
     const rec = bunker.chips[def.id];
     const owned = Boolean(rec && rec.count > 0);
     const level = owned ? Math.max(1, Math.min(5, Number(rec.level) || 1)) : 1;
-    const upgradeCost = owned && level < 5 ? chipUpgradeCosts[level] : null;
+    const upgradeCost = owned && level < 5 ? CHIP_UPGRADE_COSTS[level] : null;
     return {
       ...def,
       owned,
@@ -844,19 +854,23 @@ export function computeBunkerMetrics(
   const activeAlchemyBuffPct = bunker.alchemyBuffUntil > nowMs ? bunker.alchemyBuffPct : 0;
 
   const wonderProgress = Math.max(0, Number(extraCtx.wonderProgress || 0));
+  const myWonderContributed = Math.max(0, Number(extraCtx.myWonderContributed || 0));
   const claimedWonder = Array.isArray(bunker.claimedWonderTiers[weekKey]) ? bunker.claimedWonderTiers[weekKey] : [];
   let wonderYieldPct = 0;
   const wonderTiers = WONDER_TIERS.map((wt) => {
     const reached = wonderProgress >= wt.target;
+    const contribMet = myWonderContributed >= wt.minContrib;
     if (reached) wonderYieldPct = Math.max(wonderYieldPct, wt.yieldPct);
     const claimed = claimedWonder.includes(wt.tier);
     return {
       tier: wt.tier,
       target: wt.target,
+      minContrib: wt.minContrib,
       rewardSummary: wt.rewardSummary,
       reached,
+      contribMet,
       claimed,
-      claimable: reached && !claimed,
+      claimable: reached && contribMet && !claimed,
     };
   });
 
@@ -972,9 +986,9 @@ export function computeBunkerMetrics(
   const elapsedHours = Math.max(0, Math.min(offlineCapHours, (nowMs - (Number(bunker.lastCollectAt) || nowMs)) / 3600000));
   const pendingCollect = Math.max(0, Math.floor(elapsedHours * hourlyYield));
 
-  // Prestige / Ascension calculation
-  const reqProsperity = 850 + (era - 1) * 450;
-  const reqUnderground = Math.min(10, 5 + Math.floor((era - 1) / 2));
+  // Prestige / Ascension calculation (genuine multi-week milestone)
+  const reqProsperity = 1800 + (era - 1) * 900;
+  const reqUnderground = Math.min(10, 8 + Math.floor((era - 1) / 2));
   const canAscend = prosperity >= reqProsperity || unlockedUnderground >= reqUnderground;
   const ascendRewardCores = canAscend
     ? Math.max(3, Math.floor(prosperity / 180) + unlockedUnderground + era)
@@ -1019,6 +1033,8 @@ export function computeBunkerMetrics(
   const expRewardMult = 1 + relicExpLv * 0.1 + (advisorId === "xiaoman" ? 0.2 : 0);
   const stressTestsToday = Math.max(0, Number(extraCtx.stressTestsToday || 0));
   const alchemyToday = Math.max(0, Number(extraCtx.alchemyToday || 0));
+  const vipGiftsToday = Math.max(0, Number(extraCtx.vipGiftsToday || 0));
+  const wonderContribsToday = Math.max(0, Number(extraCtx.wonderContribsToday || 0));
   const helpedTargetsToday = Array.isArray(extraCtx.helpedTargetsToday) ? extraCtx.helpedTargetsToday : [];
   const activeExpeditions = bunker.expeditions.map((e) => {
     const def = EXPEDITION_CATALOG.find((x) => x.id === e.missionId) || EXPEDITION_CATALOG[0];
@@ -1124,14 +1140,18 @@ export function computeBunkerMetrics(
       claimableCount: claimableAchievementCount,
     },
     advisorVipId: advisorId,
+    vipGiftCost: VIP_GIFT_COST,
+    vipGiftsToday,
+    maxDailyVipGifts: MAX_DAILY_VIP_GIFTS,
     fever: {
       active: feverActive,
       until: feverActive ? bunker.feverUntil : 0,
       remainingSec: feverActive ? Math.max(0, Math.ceil((bunker.feverUntil - nowMs) / 1000)) : 0,
       multiplier: feverMult,
       stressTestsToday,
+      maxDailyStressTests: MAX_DAILY_STRESS_TESTS,
       freeAvailable: stressTestsToday === 0,
-      nextCost: stressTestsToday === 0 ? 0 : STRESS_TEST_COST,
+      nextCost: stressTestsToday < MAX_DAILY_STRESS_TESTS ? STRESS_TEST_COSTS[stressTestsToday] : null,
     },
     chipSets,
     synergies,
@@ -1139,7 +1159,7 @@ export function computeBunkerMetrics(
       brewsToday: alchemyToday,
       maxDailyBrews: MAX_DAILY_ALCHEMY,
       freeAvailable: alchemyToday === 0,
-      nextCost: alchemyToday === 0 ? 0 : ALCHEMY_COST,
+      nextCost: alchemyToday < MAX_DAILY_ALCHEMY ? ALCHEMY_COSTS[alchemyToday] : ALCHEMY_COSTS[ALCHEMY_COSTS.length - 1],
       activeBuffUntil: bunker.alchemyBuffUntil > nowMs ? bunker.alchemyBuffUntil : 0,
       activeBuffPct: activeAlchemyBuffPct,
       discoveredCount: alchemyDiscovered,
@@ -1150,7 +1170,9 @@ export function computeBunkerMetrics(
     wonder: {
       weekKey,
       progress: wonderProgress,
-      myContributed: Math.max(0, Number(extraCtx.myWonderContributed || 0)),
+      myContributed: myWonderContributed,
+      contributesToday: wonderContribsToday,
+      maxDailyContributes: MAX_DAILY_WONDER_CONTRIBS,
       contributeCost: WONDER_CONTRIBUTE_COST,
       globalYieldPct: wonderYieldPct,
       tiers: wonderTiers,
@@ -1254,12 +1276,18 @@ export function createEngagementStore({ filePath = "" } = {}) {
         upgradesToday: 0,
         stressTestCount: 0,
         alchemyCount: 0,
+        vipGiftCount: 0,
+        randomVipGreets: 0,
+        wonderContribCount: 0,
         neighborHelps: [],
       };
     }
     if (!Array.isArray(user.daily[day].neighborHelps)) user.daily[day].neighborHelps = [];
     if (typeof user.daily[day].stressTestCount !== "number") user.daily[day].stressTestCount = 0;
     if (typeof user.daily[day].alchemyCount !== "number") user.daily[day].alchemyCount = 0;
+    if (typeof user.daily[day].vipGiftCount !== "number") user.daily[day].vipGiftCount = 0;
+    if (typeof user.daily[day].randomVipGreets !== "number") user.daily[day].randomVipGreets = 0;
+    if (typeof user.daily[day].wonderContribCount !== "number") user.daily[day].wonderContribCount = 0;
     return user.daily[day];
   }
 
@@ -1273,10 +1301,12 @@ export function createEngagementStore({ filePath = "" } = {}) {
 
   function buildExtraCtx(userKey, daily, weekKey, stationTokens = 0) {
     const ww = ensureWeeklyWonder(weekKey);
-    const tokenBoost = Math.floor(Math.max(0, Number(stationTokens || 0)) / 5_000_000) * 15;
+    const tokenBoost = computeWonderTokenBoost(stationTokens);
     return {
       stressTestsToday: Number(daily?.stressTestCount || 0),
       alchemyToday: Number(daily?.alchemyCount || 0),
+      vipGiftsToday: Number(daily?.vipGiftCount || 0),
+      wonderContribsToday: Number(daily?.wonderContribCount || 0),
       helpedTargetsToday: Array.isArray(daily?.neighborHelps) ? daily.neighborHelps : [],
       wonderProgress: Number(ww.totalContributed || 0) + tokenBoost,
       myWonderContributed: Number(ww.contributors[String(userKey)] || 0),
@@ -1337,10 +1367,10 @@ export function createEngagementStore({ filePath = "" } = {}) {
       }));
 
     const quests = [
-      { key: "checkin", label: "每日开堡签到", description: "连签逐日递增奖励 + 1 扭蛋币 + 60 赛季经验", rewardPoints: 15, done: Boolean(daily.checkin) },
-      { key: "bunker_upgrade", label: "建设升级一层", description: "升级任意楼层或向下开挖（+10 积分 + 35 经验）", rewardPoints: 10, done: Number(daily.upgradesToday || 0) > 0 },
-      { key: "boss_poke", label: "汇报牛老板", description: `点击 B1 牛老板互动满 ${BOSS_POKE_THRESHOLD} 次（+5 积分 + 25 经验）`, rewardPoints: 5, done: Boolean(daily.boss_poke) },
-      { key: "kudos_give", label: "请同站喝咖啡", description: "给榜上大佬送一杯冰红茶（+5 积分 + 25 经验）", rewardPoints: 5, done: Boolean(daily.kudos_give) },
+      { key: "checkin", label: "每日开堡签到", description: "连签逐日递增奖励 + 1 扭蛋币 + 120 赛季经验", rewardPoints: 15, done: Boolean(daily.checkin) },
+      { key: "bunker_upgrade", label: "建设升级一层", description: "升级任意楼层或向下开挖（+10 积分 + 45 经验）", rewardPoints: 10, done: Number(daily.upgradesToday || 0) > 0 },
+      { key: "boss_poke", label: "汇报牛老板", description: `点击 B1 牛老板互动满 ${BOSS_POKE_THRESHOLD} 次（+5 积分 + 35 经验）`, rewardPoints: 5, done: Boolean(daily.boss_poke) },
+      { key: "kudos_give", label: "请同站喝咖啡", description: "给榜上大佬送一杯冰红茶（+5 积分 + 35 经验）", rewardPoints: 5, done: Boolean(daily.kudos_give) },
     ];
 
     return {
@@ -1390,7 +1420,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
       awardedPoints = Math.round((15 + Math.min(30, (st.current - 1) * 3)) * socialMult);
       addPoints(user, awardedPoints);
       user.bunker.gacha.tickets += 1;
-      addSeasonXp(user, 60);
+      addSeasonXp(user, 120);
 
       if (st.current % 7 === 0) {
         user.bunker.gacha.tickets += 2;
@@ -1435,9 +1465,10 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if (!daily.upgradesToday) {
       questBonus = 10;
       addPoints(user, questBonus);
+      addSeasonXp(user, 45);
     }
     daily.upgradesToday = Number(daily.upgradesToday || 0) + 1;
-    addSeasonXp(user, 50);
+    addSeasonXp(user, 25);
     persist();
     return { unlocked: true, cost, questBonus, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
@@ -1463,9 +1494,10 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if (!daily.upgradesToday) {
       questBonus = 10;
       addPoints(user, questBonus);
+      addSeasonXp(user, 45);
     }
     daily.upgradesToday = Number(daily.upgradesToday || 0) + 1;
-    addSeasonXp(user, 35);
+    addSeasonXp(user, 15);
     const hitMilestone = cur.level % 5 === 0;
     persist();
     return {
@@ -1492,7 +1524,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if (user.gamePoints < cost) throw httpError(`积分不足，研发需 ${cost} 积分`, "insufficient_points");
     user.gamePoints -= cost;
     user.bunker.tech[def.id] = cur + 1;
-    addSeasonXp(user, 30);
+    addSeasonXp(user, 15);
     persist();
     return { upgraded: true, techId: def.id, newLevel: cur + 1, cost, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
@@ -1509,7 +1541,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
         collected = Math.round(collected * 2);
       }
       addPoints(user, collected);
-      addSeasonXp(user, 25);
+      addSeasonXp(user, 20);
       user.bunker.lastCollectAt = now.getTime();
       persist();
     }
@@ -1547,7 +1579,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
         }
       }
       addPoints(user, awardedPoints);
-      addSeasonXp(user, 15);
+      addSeasonXp(user, 8);
       user.bunker.stats.eventsTotal += 1;
       persist();
     }
@@ -1682,7 +1714,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     user.bunker.gacha.tickets += def.tickets;
     user.bunker.starCores += def.starCores;
     user.bunker.totalStarCoresEarned += def.starCores;
-    addSeasonXp(user, 45);
+    addSeasonXp(user, 40);
     persist();
     return {
       claimed: true,
@@ -1722,7 +1754,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     const starterPoints = 120 + (user.bunker.relics.relic_drill || 0) * 120;
     user.gamePoints = starterPoints;
     user.bunker.lastCollectAt = now.getTime();
-    addSeasonXp(user, 200);
+    addSeasonXp(user, 150);
     persist();
     return {
       ascended: true,
@@ -1743,7 +1775,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if (user.bunker.starCores < cost) throw httpError(`星核不足，强化需 ${cost} 枚星核`, "insufficient_star_cores");
     user.bunker.starCores -= cost;
     user.bunker.relics[def.id] = cur + 1;
-    addSeasonXp(user, 40);
+    addSeasonXp(user, 25);
     persist();
     return { upgraded: true, relicId: def.id, newLevel: cur + 1, cost, engagement: getView(userKey, displayName, now) };
   }
@@ -1756,7 +1788,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if (user.gamePoints < def.recruitCost) throw httpError(`积分不足，招募需 ${def.recruitCost} 积分`, "insufficient_points");
     user.gamePoints -= def.recruitCost;
     user.bunker.crew[def.id] = { stars: 1, shards: 0, assignedFloor: "" };
-    addSeasonXp(user, 40);
+    addSeasonXp(user, 25);
     persist();
     return { recruited: true, crewId: def.id, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
@@ -1796,7 +1828,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if ((rec.shards || 0) < need) throw httpError(`碎片不足，升星需 ${need} 片`, "insufficient_shards");
     rec.shards -= need;
     rec.stars += 1;
-    addSeasonXp(user, 55);
+    addSeasonXp(user, 30);
     persist();
     return { starred: true, newStars: rec.stars, engagement: getView(userKey, displayName, now) };
   }
@@ -1833,12 +1865,11 @@ export function createEngagementStore({ filePath = "" } = {}) {
     const rec = user.bunker.chips[chipId];
     if (!cdef || !rec || rec.count <= 0) throw httpError("尚未拥有该芯片", "chip_not_owned");
     if (rec.level >= 5) throw httpError(`${cdef.name} 已达满级 Lv.5`, "chip_max_level");
-    const costs = [0, 35, 75, 140, 260];
-    const cost = costs[rec.level];
+    const cost = CHIP_UPGRADE_COSTS[rec.level];
     if (user.gamePoints < cost) throw httpError(`积分不足，强化需 ${cost} 积分`, "insufficient_points");
     user.gamePoints -= cost;
     rec.level += 1;
-    addSeasonXp(user, 35);
+    addSeasonXp(user, 20);
     persist();
     return { upgraded: true, chipId, newLevel: rec.level, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
@@ -1910,7 +1941,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
       }
     }
 
-    addSeasonXp(user, count * 20);
+    addSeasonXp(user, count * 8);
     persist();
     return { count, spentPoints, spentTickets, rewards, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
   }
@@ -1918,18 +1949,25 @@ export function createEngagementStore({ filePath = "" } = {}) {
   function greetAiVip(userKey, vipId, useInvite = false, displayName = "", now = new Date()) {
     const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
     if (!def) throw httpError("未知 AI 天团访客", "unknown_vip");
+    const day = shanghaiDayKey(now);
     const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
     if (useInvite) {
       if (user.bunker.vipInvites < 1) throw httpError("VIP 邀请函不足", "no_invites");
       user.bunker.vipInvites -= 1;
+    } else {
+      if (Number(daily.randomVipGreets || 0) >= MAX_DAILY_RANDOM_VIP_GREETS) {
+        throw httpError(`今日偶遇接待已达上限（${MAX_DAILY_RANDOM_VIP_GREETS}/${MAX_DAILY_RANDOM_VIP_GREETS}），可使用邀请函继续接待`, "vip_greet_daily_cap");
+      }
+      daily.randomVipGreets = Number(daily.randomVipGreets || 0) + 1;
     }
     const metrics = computeBunkerMetrics(user.bunker, now.getTime());
     const mult = 1 + Number(metrics._bonuses.vipBonusPct || 0) / 100;
     const pts = Math.round(def.rewardPoints * mult);
     addPoints(user, pts);
-    addSeasonXp(user, 45);
+    addSeasonXp(user, 25);
     user.bunker.vipsMet[def.id] = Number(user.bunker.vipsMet[def.id] || 0) + 1;
-    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + 25;
+    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + 20;
     user.bunker.stats.vipsTotal += 1;
 
     let extra = "";
@@ -1961,16 +1999,20 @@ export function createEngagementStore({ filePath = "" } = {}) {
     const weekKey = shanghaiWeekKey(now);
     const user = ensureUser(userKey, displayName, now.getTime());
     const list = Array.isArray(user.bunker.claimedMilestones[weekKey]) ? user.bunker.claimedMilestones[weekKey] : [];
-    if (list.includes(def.id)) return { claimed: false, alreadyClaimed: true, engagement: getView(userKey, displayName, now) };
+    if (list.includes(def.id)) return { claimed: false, alreadyClaimed: true, engagement: getView(userKey, displayName, now, stationTokens) };
     if (Number(stationTokens || 0) < def.targetTokens) throw httpError("全站本周 Token 尚未达到该里程碑", "milestone_not_reached");
+    const metrics = computeBunkerMetrics(user.bunker, now.getTime());
+    if (metrics.prosperity < def.minProsperity) {
+      throw httpError(`需地堡繁荣度达 ${def.minProsperity} 才可领取该档空投（当前 ${metrics.prosperity}）`, "milestone_prosperity_locked");
+    }
     list.push(def.id);
     user.bunker.claimedMilestones[weekKey] = list;
     addPoints(user, def.points);
     user.bunker.gacha.tickets += def.tickets;
     user.bunker.vipInvites += def.invites;
-    addSeasonXp(user, 60);
+    addSeasonXp(user, 45);
     persist();
-    return { claimed: true, tierId: def.id, rewardSummary: def.rewardSummary, engagement: getView(userKey, displayName, now) };
+    return { claimed: true, tierId: def.id, rewardSummary: def.rewardSummary, engagement: getView(userKey, displayName, now, stationTokens) };
   }
 
   function giveKudos(userKey, targetUserId, displayName = "", now = new Date()) {
@@ -1986,7 +2028,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
       daily.kudosTarget = target;
       awardedPoints = 5;
       addPoints(user, awardedPoints);
-      addSeasonXp(user, 25);
+      addSeasonXp(user, 35);
       state.stationKudos[target] = (state.stationKudos[target] || 0) + 1;
       persist();
     }
@@ -2033,7 +2075,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
       daily.boss_poke = true;
       awardedPoints = 5;
       addPoints(user, awardedPoints);
-      addSeasonXp(user, 25);
+      addSeasonXp(user, 35);
       persist();
     }
     return { awardedPoints, alreadyDone, balance: user.gamePoints, engagement: getView(userKey, displayName, now) };
@@ -2064,15 +2106,18 @@ export function createEngagementStore({ filePath = "" } = {}) {
     const user = ensureUser(userKey, displayName, now.getTime());
     const daily = ensureDaily(user, day);
     const count = Number(daily.stressTestCount || 0);
-    const cost = count === 0 ? 0 : STRESS_TEST_COST;
+    if (count >= MAX_DAILY_STRESS_TESTS) {
+      throw httpError(`今日极限压力测试已达上限（${MAX_DAILY_STRESS_TESTS}/${MAX_DAILY_STRESS_TESTS}），明日重置`, "stress_daily_cap");
+    }
+    const cost = STRESS_TEST_COSTS[count] ?? STRESS_TEST_COSTS[STRESS_TEST_COSTS.length - 1];
     if (cost > 0 && user.gamePoints < cost) {
       throw httpError(`积分不足，再次拉闸压力测试需 ${cost} 积分`, "insufficient_points");
     }
     if (cost > 0) user.gamePoints -= cost;
     daily.stressTestCount = count + 1;
-    const rewardPts = 20;
+    const rewardPts = 15;
     addPoints(user, rewardPts);
-    addSeasonXp(user, 50);
+    addSeasonXp(user, 25);
     user.bunker.feverUntil = Math.max(user.bunker.feverUntil || 0, now.getTime()) + 10 * 60 * 1000;
     persist();
     return {
@@ -2087,15 +2132,21 @@ export function createEngagementStore({ filePath = "" } = {}) {
   function giftAiVip(userKey, vipId, displayName = "", now = new Date()) {
     const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
     if (!def) throw httpError("未知 AI 天团成员", "unknown_vip");
+    const day = shanghaiDayKey(now);
     const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    if (Number(daily.vipGiftCount || 0) >= MAX_DAILY_VIP_GIFTS) {
+      throw httpError(`今日特调饮品投喂已达上限（${MAX_DAILY_VIP_GIFTS}/${MAX_DAILY_VIP_GIFTS}），明日再来`, "vip_gift_daily_cap");
+    }
     if (user.gamePoints < VIP_GIFT_COST) {
       throw httpError(`积分不足，调制「${def.favDrink}」需 ${VIP_GIFT_COST} 积分`, "insufficient_points");
     }
     user.gamePoints -= VIP_GIFT_COST;
-    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + 45;
+    daily.vipGiftCount = Number(daily.vipGiftCount || 0) + 1;
+    user.bunker.vipAffinity[def.id] = Number(user.bunker.vipAffinity[def.id] || 0) + 25;
     const totalXp = user.bunker.vipAffinity[def.id] + Number(user.bunker.vipsMet[def.id] || 0) * 10;
     const prog = affinityProgressForXp(totalXp);
-    addSeasonXp(user, 35);
+    addSeasonXp(user, 20);
     persist();
     return {
       gifted: true,
@@ -2153,7 +2204,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
       else user.bunker.chips[pick.id].count += 1;
       rewardText = `成功重铸跃升获得 [${targetRarity}]「${pick.name}」`;
     }
-    addSeasonXp(user, 45);
+    addSeasonXp(user, 25);
     persist();
     return { forged: true, rewardText, engagement: getView(userKey, displayName, now) };
   }
@@ -2166,7 +2217,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if (count >= MAX_DAILY_ALCHEMY) {
       throw httpError(`今日炼丹炉已达热量上限（${MAX_DAILY_ALCHEMY}/${MAX_DAILY_ALCHEMY}），明日再来开炉`, "alchemy_daily_cap");
     }
-    const cost = count === 0 ? 0 : ALCHEMY_COST;
+    const cost = ALCHEMY_COSTS[count] ?? ALCHEMY_COSTS[ALCHEMY_COSTS.length - 1];
     if (cost > 0 && user.gamePoints < cost) {
       throw httpError(`积分不足，开炉炼丹需 ${cost} 积分`, "insufficient_points");
     }
@@ -2220,8 +2271,8 @@ export function createEngagementStore({ filePath = "" } = {}) {
       extraText = "全堡产速 +30%（20分钟）+ 1 小马碎片";
     } else if (recipe.id === "pill_cot") {
       awardedPoints = 42;
-      addSeasonXp(user, 60);
-      extraText = "额外 +60 赛季经验";
+      addSeasonXp(user, 35);
+      extraText = "额外 +35 赛季经验";
     } else if (recipe.id === "pill_rag") {
       awardedPoints = 28;
       if (Math.random() < 0.35) {
@@ -2240,7 +2291,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     }
 
     addPoints(user, awardedPoints);
-    addSeasonXp(user, 35);
+    addSeasonXp(user, 20);
     persist();
     return {
       brewed: true,
@@ -2334,7 +2385,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
       gotTicket = true;
     }
     addPoints(visitor, pts);
-    addSeasonXp(visitor, 35);
+    addSeasonXp(visitor, 20);
     state.stationKudos[rawTarget] = (state.stationKudos[rawTarget] || 0) + 1;
 
     const storedKey = findStoredNeighborKey(rawTarget);
@@ -2357,12 +2408,18 @@ export function createEngagementStore({ filePath = "" } = {}) {
   }
 
   function contributeWonder(userKey, stationTokens = 0, displayName = "", now = new Date()) {
+    const day = shanghaiDayKey(now);
     const weekKey = shanghaiWeekKey(now);
     const user = ensureUser(userKey, displayName, now.getTime());
+    const daily = ensureDaily(user, day);
+    if (Number(daily.wonderContribCount || 0) >= MAX_DAILY_WONDER_CONTRIBS) {
+      throw httpError(`今日奇观共建投料已达上限（${MAX_DAILY_WONDER_CONTRIBS}/${MAX_DAILY_WONDER_CONTRIBS}），明日继续共建`, "wonder_daily_cap");
+    }
     if (user.gamePoints < WONDER_CONTRIBUTE_COST) {
       throw httpError(`积分不足，每次共建投料需 ${WONDER_CONTRIBUTE_COST} 积分`, "insufficient_points");
     }
     user.gamePoints -= WONDER_CONTRIBUTE_COST;
+    daily.wonderContribCount = Number(daily.wonderContribCount || 0) + 1;
     const ww = ensureWeeklyWonder(weekKey);
     ww.totalContributed = Number(ww.totalContributed || 0) + WONDER_CONTRIBUTE_COST;
     ww.contributors[String(userKey)] = Number(ww.contributors[String(userKey)] || 0) + WONDER_CONTRIBUTE_COST;
@@ -2370,11 +2427,11 @@ export function createEngagementStore({ filePath = "" } = {}) {
     const cids = Object.keys(user.bunker.crew);
     const cid = cids[Math.floor(Math.random() * cids.length)];
     let shardName = "";
-    if (cid && user.bunker.crew[cid]) {
+    if (cid && user.bunker.crew[cid] && Math.random() < 0.4) {
       user.bunker.crew[cid].shards = Number(user.bunker.crew[cid].shards || 0) + 1;
       shardName = CREW_CATALOG.find((c) => c.id === cid)?.name || "小马";
     }
-    addSeasonXp(user, 45);
+    addSeasonXp(user, 15);
     persist();
     return {
       contributed: WONDER_CONTRIBUTE_COST,
@@ -2394,6 +2451,9 @@ export function createEngagementStore({ filePath = "" } = {}) {
     if (extraCtx.wonderProgress < tDef.target) {
       throw httpError("全站奇观共建进度尚未达到该阶段", "wonder_locked");
     }
+    if (extraCtx.myWonderContributed < tDef.minContrib) {
+      throw httpError(`需个人累计投料满 ${tDef.minContrib} 才可领取该阶段奇观宝箱（当前 ${extraCtx.myWonderContributed}）`, "wonder_contrib_locked");
+    }
     const claimed = Array.isArray(user.bunker.claimedWonderTiers[weekKey]) ? user.bunker.claimedWonderTiers[weekKey] : [];
     if (claimed.includes(tDef.tier)) {
       return { claimed: false, alreadyClaimed: true, engagement: getView(userKey, displayName, now, stationTokens) };
@@ -2404,7 +2464,7 @@ export function createEngagementStore({ filePath = "" } = {}) {
     user.bunker.gacha.tickets += tDef.tickets;
     user.bunker.starCores += tDef.starCores;
     user.bunker.totalStarCoresEarned += tDef.starCores;
-    addSeasonXp(user, 70);
+    addSeasonXp(user, 55);
     persist();
     return {
       claimed: true,

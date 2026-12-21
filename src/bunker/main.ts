@@ -135,6 +135,7 @@ class BunkerGameApp {
 
   private appData: BunkerAppData | null = null;
   private ranking: BunkerRankingSnapshot | null = null;
+  private weeklyStationTokens = 0;
   private period: RankingPeriod = "week";
   private activePanel: ActivePanel = "none";
   private buildTab: BuildTab = "floors";
@@ -402,7 +403,7 @@ class BunkerGameApp {
           if (res.collected > 0) {
             this.sound.playUpgrade();
             this.canvas.celebrateFloor("b2", `${res.critical ? "超级暴击 x2 " : "收取离线产出 "}+${res.collected}`, res.critical ? "#ffd866" : "#57d68d");
-            this.showToast(`${res.critical ? "触发超频暴击 x2，双倍" : "已"}收取离线产出 ${res.collected} 积分（+25 赛季经验）`);
+            this.showToast(`${res.critical ? "触发超频暴击 x2，双倍" : "已"}收取离线产出 ${res.collected} 积分（+20 赛季经验）`);
             if (this.tutorialStep === 1) {
               this.tutorialStep = 2;
               this.renderTutorial();
@@ -557,10 +558,14 @@ class BunkerGameApp {
   private async refreshAll(): Promise<void> {
     this.loadError = "";
     try {
-      const [bunkerData, ranking] = await Promise.all([
-        this.gateway.fetchBunker(),
-        this.gateway.fetchRanking(this.period),
-      ]);
+      const ranking = await this.gateway.fetchRanking(this.period);
+      if (this.period === "week") {
+        this.weeklyStationTokens = ranking.totalTokens;
+      } else if (this.weeklyStationTokens <= 0) {
+        const wkRank = await this.gateway.fetchRanking("week");
+        this.weeklyStationTokens = wkRank.totalTokens;
+      }
+      const bunkerData = await this.gateway.fetchBunker(this.weeklyStationTokens);
       this.appData = bunkerData;
       this.ranking = ranking;
       this.syncCanvas();
@@ -575,6 +580,9 @@ class BunkerGameApp {
 
   private async refreshRankingOnly(): Promise<void> {
     this.ranking = await this.gateway.fetchRanking(this.period);
+    if (this.period === "week") {
+      this.weeklyStationTokens = this.ranking.totalTokens;
+    }
     this.syncCanvas();
     this.updateHud();
     if (this.activePanel === "ranking" || this.activePanel === "codex") this.renderPanel();
@@ -734,9 +742,13 @@ class BunkerGameApp {
     const stressBtn = this.root.querySelector<HTMLButtonElement>("[data-stress-btn]");
     const stressLabel = this.root.querySelector<HTMLElement>("[data-stress-label]");
     if (stressBtn && stressLabel && b) {
+      const capped = b.fever.nextCost === null;
       stressBtn.classList.toggle("is-fever", b.fever.active);
+      stressBtn.disabled = capped && !b.fever.active;
       if (b.fever.active) {
         stressLabel.textContent = `Fever 2x ${fmtDuration(b.fever.remainingSec)}`;
+      } else if (capped) {
+        stressLabel.textContent = `压测已满 (${b.fever.stressTestsToday}/${b.fever.maxDailyStressTests})`;
       } else {
         stressLabel.textContent = b.fever.freeAvailable ? "压测 2x (免费)" : `压测 2x (${b.fever.nextCost})`;
       }
@@ -1042,10 +1054,10 @@ class BunkerGameApp {
                     <span class="floor-code">${fv.active ? "2x Fever 暴走中" : "极限压力测试"}</span>
                     <span>${fv.active ? `剩余 ${fmtDuration(fv.remainingSec)} 全堡产速与事件奖励翻倍` : "主动拉闸涌现 429 过载与爬虫危机，立即激活 10 分钟 2x Fever"}</span>
                   </div>
-                  <div class="row-meta">不在线零惩罚；每次开启立得 +20 积分与 +50 赛季经验${data.bunker.nightOwlActive ? "  当前深夜修仙补贴 +15% 生效中" : ""}</div>
+                  <div class="row-meta">不在线零惩罚；今日已拉闸 ${fv.stressTestsToday}/${fv.maxDailyStressTests} 次，每次 +15 积分与 +25 赛季经验${data.bunker.nightOwlActive ? "  当前深夜修仙补贴 +15% 生效中" : ""}</div>
                 </div>
-                <button type="button" class="action-btn is-gold" data-modal-stress ${!fv.freeAvailable && data.points < fv.nextCost ? "disabled" : ""}>
-                  ${uiIcon("flame", 14)}<span>${fv.freeAvailable ? "免费拉闸 2x" : `拉闸 (${fv.nextCost})`}</span>
+                <button type="button" class="action-btn is-gold" data-modal-stress ${fv.nextCost === null || (!fv.freeAvailable && data.points < fv.nextCost) ? "disabled" : ""}>
+                  ${uiIcon("flame", 14)}<span>${fv.nextCost === null ? "今日已满" : fv.freeAvailable ? "免费拉闸 2x" : `拉闸 (${fv.nextCost})`}</span>
                 </button>
               </div>
             </div>
@@ -1172,7 +1184,7 @@ class BunkerGameApp {
                   <div style="flex:1;min-width:0">
                     <div class="row-title">
                       <span class="floor-code">纪元跃迁</span>
-                      <span>${pr.canAscend ? `立即飞升可得 +${pr.ascendRewardCores} 枚星核与 +200 赛季经验` : `繁荣度达 ${pr.reqProsperity} 或开挖至 B${pr.reqUnderground} 解锁`}</span>
+                      <span>${pr.canAscend ? `立即飞升可得 +${pr.ascendRewardCores} 枚星核与 +150 赛季经验` : `繁荣度达 ${pr.reqProsperity} 或开挖至 B${pr.reqUnderground} 解锁`}</span>
                     </div>
                     <div class="row-meta" style="margin-top:4px">
                       永久保留全部小马与星级、芯片、AI 天团图鉴、科技树、成就与勋章；仅重挖楼层并永久提升单层等级上限 +5 级
@@ -1372,7 +1384,7 @@ class BunkerGameApp {
               </div>`
           : this.crewTab === "vips"
             ? `<div class="kv-line" style="border-top:0;padding-top:0">
-                <span>投喂特调饮品或邀请串门提升羁绊，达 Lv.3 可签约常驻 B1 牛老板身旁担任首席顾问</span>
+                <span>每日可投喂特调饮品 ${data.bunker.vipGiftsToday}/${data.bunker.maxDailyVipGifts} 次，羁绊达 Lv.3 可签约 B1 首席顾问</span>
                 <strong>邀请函 ${data.bunker.vipInvites} 张</strong>
               </div>
               <div class="grouped-list">
@@ -1394,7 +1406,7 @@ class BunkerGameApp {
                       </div>
                       <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
                         <div style="display:flex;gap:5px">
-                          <button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:11px" data-vip-gift="${v.id}" ${data.points >= 25 ? "" : "disabled"}>投喂${esc(v.favDrink.slice(-2))} (25)</button>
+                          <button type="button" class="action-btn is-ghost" style="height:28px;padding:0 8px;font-size:11px" data-vip-gift="${v.id}" ${data.bunker.vipGiftsToday >= data.bunker.maxDailyVipGifts || data.points < data.bunker.vipGiftCost ? "disabled" : ""}>${data.bunker.vipGiftsToday >= data.bunker.maxDailyVipGifts ? "今日已满" : `投喂${esc(v.favDrink.slice(-2))} (${data.bunker.vipGiftCost})`}</button>
                           <button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:11px" data-vip-summon="${v.id}" ${data.bunker.vipInvites > 0 ? "" : "disabled"}>邀请入场</button>
                         </div>
                         <button type="button" class="action-btn ${v.isAdvisor ? "is-cyan" : "is-ghost"}" style="height:27px;padding:0 8px;font-size:11px;width:100%" data-vip-advisor="${v.id}" ${v.canSignAdvisor ? "" : "disabled"}>
@@ -1662,8 +1674,8 @@ class BunkerGameApp {
     titleEl.innerHTML = `${uiIcon("trophy", 16)}<span>全站榜单、实景串门与奇观共建</span>`;
     const snap = this.ranking;
     const doneKudos = Boolean(data.kudosGivenToday);
-    const stationTotal = snap?.totalTokens ?? 0;
-    const milestones = buildStationMilestones(stationTotal, data.bunker.claimedMilestones);
+    const stationTotal = this.weeklyStationTokens || snap?.totalTokens || 0;
+    const milestones = buildStationMilestones(stationTotal, data.bunker.claimedMilestones, data.bunker.prosperity);
     const wd = data.bunker.wonder;
     const soc = data.bunker.social;
 
@@ -1671,13 +1683,13 @@ class BunkerGameApp {
       wd.tiers.map((wt) => ({
         id: `wd-${wt.tier}`,
         shortLabel: `${wt.target}`,
-        title: `奇观阶段 ${wt.tier}`,
+        title: `奇观阶段 ${wt.tier} (需投料 ${wt.minContrib})`,
         target: wt.target,
         reward: wt.rewardSummary,
         status: wt.claimed ? "claimed" : wt.claimable ? "claimable" : "locked",
       })),
       wd.progress,
-      wd.tiers[wd.tiers.length - 1]?.target ?? 8000,
+      wd.tiers[wd.tiers.length - 1]?.target ?? 40000,
       `周度星际奇观总进度 ${wd.progress}`,
       `全服常驻产速 +${wd.globalYieldPct}%`,
     );
@@ -1686,15 +1698,15 @@ class BunkerGameApp {
       milestones.map((m) => ({
         id: m.id,
         shortLabel: fmtTokens(m.targetTokens),
-        title: m.label,
+        title: `${m.label} (需繁荣 ${m.minProsperity})`,
         target: m.targetTokens,
         reward: m.rewardSummary,
-        status: m.claimed ? "claimed" : m.reached ? "claimable" : "locked",
+        status: m.claimed ? "claimed" : m.claimable ? "claimable" : "locked",
       })),
       stationTotal,
-      milestones[milestones.length - 1]?.targetTokens ?? 1_000_000_000,
+      milestones[milestones.length - 1]?.targetTokens ?? 80_000_000_000,
       `全站本周累计消耗 ${fmtTokens(stationTotal)}`,
-      `悬停节点查看空投奖励`,
+      `当前个人繁荣度 ${data.bunker.prosperity}`,
     );
 
     bodyEl.innerHTML = `
@@ -1744,12 +1756,12 @@ class BunkerGameApp {
                 <div style="flex:1;min-width:0">
                   <div class="row-title">
                     <span class="floor-code">投料共建</span>
-                    <span>全站真实 Token 流量与玩家投料共同推进周度奇观</span>
+                    <span>今日已投料 ${wd.contributesToday}/${wd.maxDailyContributes} 次（全站流量与玩家投料共同推进奇观）</span>
                   </div>
-                  <div class="row-meta">每次投料同步增加全服进度、个人贡献与赛季经验</div>
+                  <div class="row-meta">个人达标后即可解锁对应阶段宝箱，每次投料同步 +15 赛季经验与概率获赠小马碎片</div>
                 </div>
-                <button type="button" class="action-btn is-gold" data-wonder-contrib ${data.points >= wd.contributeCost ? "" : "disabled"}>
-                  投料 (${wd.contributeCost})
+                <button type="button" class="action-btn is-gold" data-wonder-contrib ${wd.contributesToday >= wd.maxDailyContributes || data.points < wd.contributeCost ? "disabled" : ""}>
+                  ${wd.contributesToday >= wd.maxDailyContributes ? "今日已满" : `投料 (${wd.contributeCost})`}
                 </button>
               </div>
               ${wd.tiers
@@ -1758,9 +1770,10 @@ class BunkerGameApp {
                   <div class="grouped-row ${wt.claimable ? "is-highlight" : ""}">
                     <div>
                       <div class="row-title">
-                        <span class="floor-code">阶段 ${wt.tier}（目标 ${wt.target}）</span>
+                        <span class="floor-code">阶段 ${wt.tier}（进度 ${wt.target}）</span>
                         <span>${esc(wt.rewardSummary)}</span>
                       </div>
+                      <div class="row-meta">领取门槛：个人本周累计投料满 ${wt.minContrib}（当前 ${wd.myContributed}/${wt.minContrib}）</div>
                     </div>
                     <div>
                       ${
@@ -1768,7 +1781,9 @@ class BunkerGameApp {
                           ? `<span style="font-size:11px;color:var(--ui-state-ok);font-weight:600">本周已领</span>`
                           : wt.claimable
                             ? `<button type="button" class="action-btn is-gold" data-wonder-claim="${wt.tier}">领取宝箱</button>`
-                            : `<span style="font-size:11px;color:var(--ui-text-secondary)">${wd.progress}/${wt.target}</span>`
+                            : wt.reached
+                              ? `<span style="font-size:11px;color:var(--ui-accent-gold)">差投料 ${Math.max(0, wt.minContrib - wd.myContributed)}</span>`
+                              : `<span style="font-size:11px;color:var(--ui-text-secondary)">${wd.progress}/${wt.target}</span>`
                       }
                     </div>
                   </div>`,
@@ -1793,13 +1808,16 @@ class BunkerGameApp {
                   const pct = Math.min(100, Math.round((stationTotal / m.targetTokens) * 100));
                   const btn = m.claimed
                     ? `<span style="font-size:11px;color:var(--ui-state-ok);font-weight:600">本周已领</span>`
-                    : m.reached
+                    : m.claimable
                       ? `<button type="button" class="action-btn is-gold" data-claim-ms="${m.id}">领取空投</button>`
-                      : `<span style="font-size:11px;color:var(--ui-text-secondary)">${pct}%</span>`;
+                      : m.reached
+                        ? `<span style="font-size:11px;color:var(--ui-accent-gold)">需繁荣 ${m.minProsperity}</span>`
+                        : `<span style="font-size:11px;color:var(--ui-text-secondary)">${pct}%</span>`;
                   return `
-                    <div class="grouped-row ${m.reached && !m.claimed ? "is-highlight" : ""}">
+                    <div class="grouped-row ${m.claimable ? "is-highlight" : ""}">
                       <div>
                         <div class="row-title"><span>${esc(m.label)}</span><span class="floor-code">${esc(m.rewardSummary)}</span></div>
+                        <div class="row-meta">领取门槛：全站达标且个人地堡繁荣度满 ${m.minProsperity}（当前 ${data.bunker.prosperity}）</div>
                         <div class="hairline-bar" style="margin-top:6px"><div class="hairline-fill" style="width:${pct}%"></div></div>
                       </div>
                       <div>${btn}</div>
@@ -1949,7 +1967,7 @@ class BunkerGameApp {
         return {
           id: `day-${dayNum}`,
           label: `周期第 ${dayNum} 天`,
-          detail: dayNum === 30 ? "颁授永久全勤勋章 (+5% 全局产速)" : dayNum % 7 === 0 ? "周满签额外 +2 扭蛋币 +1 邀请函" : "每日签到 +积分 +1 扭蛋币 +60 EXP",
+          detail: dayNum === 30 ? "颁授永久全勤勋章 (+5% 全局产速)" : dayNum % 7 === 0 ? "周满签额外 +2 扭蛋币 +1 邀请函" : "每日签到 +积分 +1 扭蛋币 +120 EXP",
           statusText: done ? "已打卡" : isMilestone ? "里程碑" : "待打卡",
           category: isMilestone ? "milestone" : "normal",
           state: done ? "claimed" : isMilestone ? "claimable" : "locked",
@@ -2135,7 +2153,7 @@ class BunkerGameApp {
         this.showToast(
           res.alreadyDone
             ? "今日已签到"
-            : `签到成功，获得 ${res.awarded} 积分、1 枚扭蛋币与 60 赛季经验${res.streakBonusMsg ? `（${res.streakBonusMsg}）` : ""}`,
+            : `签到成功，获得 ${res.awarded} 积分、1 枚扭蛋币与 120 赛季经验${res.streakBonusMsg ? `（${res.streakBonusMsg}）` : ""}`,
         );
       });
     });

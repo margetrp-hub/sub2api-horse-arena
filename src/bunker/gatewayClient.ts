@@ -1,21 +1,34 @@
 import { dailyTitle } from "../data/dailyTitles";
 import {
   ACHIEVEMENT_DEFS,
+  AFFINITY_THRESHOLDS,
   AI_SQUAD_CATALOG,
+  ALCHEMY_COSTS,
   ALCHEMY_RECIPES,
   CHIP_CATALOG,
   CHIP_SET_DEFS,
+  CHIP_UPGRADE_COSTS,
   CREW_CATALOG,
   CREW_SYNERGY_DEFS,
   ERA_TITLES,
   EXPEDITION_DEFS,
   FLOOR_CATALOG,
+  GACHA_SINGLE_COST,
+  GACHA_TEN_COST,
+  MAX_DAILY_ALCHEMY,
+  MAX_DAILY_STRESS_TESTS,
+  MAX_DAILY_VIP_GIFTS,
+  MAX_DAILY_WONDER_CONTRIBS,
   RELIC_CATALOG,
   SEASON_MAX_LEVEL,
   SEASON_XP_PER_LEVEL,
   STATION_MILESTONE_DEFS,
+  STRESS_TEST_COSTS,
   TECH_CATALOG,
+  VIP_GIFT_COST,
+  WONDER_CONTRIBUTE_COST,
   WONDER_TIERS,
+  computeWonderTokenBoost,
   floorMaxLevelForEra,
   floorMilestoneMultiplier,
   floorUpgradeCostForLevel,
@@ -55,7 +68,6 @@ const EVENT_REWARDS: Record<BunkerEventKind, { points: number; label: string; ti
   crawler_mole: { points: 7, label: "驱逐算力爬虫地鼠", shardChance: 0.45 },
 };
 
-const AFFINITY_THRESHOLDS = [0, 25, 60, 110, 175, 255, 350, 460, 590, 740];
 function affinityProgressForXp(xp = 0): { level: number; nextXp: number } {
   let lv = 1;
   for (let i = 1; i < AFFINITY_THRESHOLDS.length; i += 1) {
@@ -83,8 +95,7 @@ const DEMO_USERS = [
 ];
 
 const STAR_SHARDS = [0, 2, 4, 6, 10];
-const CHIP_UPGRADE_COSTS = [0, 35, 75, 140, 260];
-const LOCAL_KEY = "oh_haolema_bunker_v3";
+const LOCAL_KEY = "oh_haolema_bunker_v4";
 const GUEST_KEY = "oh_haolema_guest_id";
 
 interface LocalExpedition {
@@ -130,6 +141,8 @@ interface LocalBunkerSave {
   feverUntil: number;
   stressTestsToday: number;
   alchemyToday: number;
+  vipGiftsToday: number;
+  wonderContribsToday: number;
   alchemyCodex: Record<string, number>;
   alchemyBuffUntil: number;
   alchemyBuffPct: number;
@@ -237,6 +250,8 @@ function makeDefaultLocal(): LocalBunkerSave {
     feverUntil: 0,
     stressTestsToday: 0,
     alchemyToday: 0,
+    vipGiftsToday: 0,
+    wonderContribsToday: 0,
     alchemyCodex: {},
     alchemyBuffUntil: 0,
     alchemyBuffPct: 0,
@@ -307,6 +322,8 @@ function loadLocal(): LocalBunkerSave {
       feverUntil: Number(p.feverUntil || 0),
       stressTestsToday: same ? Number(p.stressTestsToday || 0) : 0,
       alchemyToday: same ? Number(p.alchemyToday || 0) : 0,
+      vipGiftsToday: same ? Number(p.vipGiftsToday || 0) : 0,
+      wonderContribsToday: same ? Number(p.wonderContribsToday || 0) : 0,
       alchemyCodex: p.alchemyCodex ?? {},
       alchemyBuffUntil: Number(p.alchemyBuffUntil || 0),
       alchemyBuffPct: Number(p.alchemyBuffPct || 0),
@@ -688,20 +705,23 @@ export class BunkerGatewayClient {
     const alchemyCodexPct = alchemyDiscovered * 2;
     const activeAlchemyBuffPct = this.local.alchemyBuffUntil > nowMs ? this.local.alchemyBuffPct : 0;
 
-    const wonderProgress = 720 + this.local.wonderContributed;
+    const wonderProgress = computeWonderTokenBoost(1_200_000_000) + this.local.wonderContributed;
     const claimedWonder = this.local.claimedWonderTiers[weekKey] || [];
     let wonderYieldPct = 0;
     const wonderTiers = WONDER_TIERS.map((wt) => {
       const reached = wonderProgress >= wt.target;
-      if (reached) wonderYieldPct = Math.max(wonderYieldPct, wt.tier === 3 ? 18 : wt.tier === 2 ? 10 : 5);
+      const contribMet = this.local.wonderContributed >= wt.minContrib;
+      if (reached) wonderYieldPct = Math.max(wonderYieldPct, wt.yieldPct);
       const claimed = claimedWonder.includes(wt.tier);
       return {
         tier: wt.tier,
         target: wt.target,
+        minContrib: wt.minContrib,
         rewardSummary: wt.rewardSummary,
         reached,
+        contribMet,
         claimed,
-        claimable: reached && !claimed,
+        claimable: reached && contribMet && !claimed,
       };
     });
 
@@ -815,8 +835,8 @@ export class BunkerGatewayClient {
     const elapsedH = Math.max(0, Math.min(offlineCapHours, (nowMs - this.local.lastCollectAt) / 3600000));
     const pendingCollect = Math.max(0, Math.floor(elapsedH * hourlyYield));
 
-    const reqProsperity = 850 + (era - 1) * 450;
-    const reqUnderground = Math.min(10, 5 + Math.floor((era - 1) / 2));
+    const reqProsperity = 1800 + (era - 1) * 900;
+    const reqUnderground = Math.min(10, 8 + Math.floor((era - 1) / 2));
     const canAscend = prosperity >= reqProsperity || unlockedUnderground >= reqUnderground;
     const ascendRewardCores = canAscend ? Math.max(3, Math.floor(prosperity / 180) + unlockedUnderground + era) : 0;
     const eraTitle = ERA_TITLES[Math.min(ERA_TITLES.length - 1, era - 1)];
@@ -870,10 +890,10 @@ export class BunkerGatewayClient {
     });
 
     const quests = [
-      { key: "checkin", label: "每日开堡签到", description: "连签逐日递增奖励 + 1 扭蛋币 + 60 赛季经验", rewardPoints: 15, done: this.local.checkin },
-      { key: "bunker_upgrade", label: "建设升级一层", description: "升级任意楼层或向下开挖（+10 积分 + 35 经验）", rewardPoints: 10, done: this.local.upgradesToday > 0 },
-      { key: "boss_poke", label: "汇报牛老板", description: "点击 B1 牛老板互动满 10 次（+5 积分 + 25 经验）", rewardPoints: 5, done: this.local.bossPoke },
-      { key: "kudos_give", label: "请同站喝咖啡", description: "给榜上大佬送一杯冰红茶（+5 积分 + 25 经验）", rewardPoints: 5, done: this.local.kudosGive },
+      { key: "checkin", label: "每日开堡签到", description: "连签逐日递增奖励 + 1 扭蛋币 + 120 赛季经验", rewardPoints: 15, done: this.local.checkin },
+      { key: "bunker_upgrade", label: "建设升级一层", description: "升级任意楼层或向下开挖（+10 积分 + 45 经验）", rewardPoints: 10, done: this.local.upgradesToday > 0 },
+      { key: "boss_poke", label: "汇报牛老板", description: "点击 B1 牛老板互动满 10 次（+5 积分 + 35 经验）", rewardPoints: 5, done: this.local.bossPoke },
+      { key: "kudos_give", label: "请同站喝咖啡", description: "给榜上大佬送一杯冰红茶（+5 积分 + 35 经验）", rewardPoints: 5, done: this.local.kudosGive },
     ];
 
     const leaderboard = [
@@ -916,7 +936,7 @@ export class BunkerGatewayClient {
         chips,
         tech,
         vips,
-        gacha: { tickets: this.local.gacha.tickets, singleCost: 20, tenCost: 180, totalRolls: this.local.gacha.totalRolls, pitySr: this.local.gacha.pitySr, pitySsr: this.local.gacha.pitySsr },
+        gacha: { tickets: this.local.gacha.tickets, singleCost: GACHA_SINGLE_COST, tenCost: GACHA_TEN_COST, totalRolls: this.local.gacha.totalRolls, pitySr: this.local.gacha.pitySr, pitySsr: this.local.gacha.pitySsr },
         codex: {
           crewCollected,
           crewTotal: CREW_CATALOG.length,
@@ -976,22 +996,26 @@ export class BunkerGatewayClient {
           claimableCount: achievementList.filter((a) => a.claimable).length,
         },
         advisorVipId: advisorId,
+        vipGiftCost: VIP_GIFT_COST,
+        vipGiftsToday: this.local.vipGiftsToday,
+        maxDailyVipGifts: MAX_DAILY_VIP_GIFTS,
         fever: {
           active: feverActive,
           until: feverActive ? this.local.feverUntil : 0,
           remainingSec: feverActive ? Math.max(0, Math.ceil((this.local.feverUntil - nowMs) / 1000)) : 0,
           multiplier: feverMult,
           stressTestsToday: this.local.stressTestsToday,
+          maxDailyStressTests: MAX_DAILY_STRESS_TESTS,
           freeAvailable: this.local.stressTestsToday === 0,
-          nextCost: this.local.stressTestsToday === 0 ? 0 : 30,
+          nextCost: this.local.stressTestsToday < MAX_DAILY_STRESS_TESTS ? STRESS_TEST_COSTS[this.local.stressTestsToday] : null,
         },
         chipSets,
         synergies,
         alchemy: {
           brewsToday: this.local.alchemyToday,
-          maxDailyBrews: 6,
+          maxDailyBrews: MAX_DAILY_ALCHEMY,
           freeAvailable: this.local.alchemyToday === 0,
-          nextCost: this.local.alchemyToday === 0 ? 0 : 30,
+          nextCost: this.local.alchemyToday < MAX_DAILY_ALCHEMY ? ALCHEMY_COSTS[this.local.alchemyToday] : ALCHEMY_COSTS[ALCHEMY_COSTS.length - 1],
           activeBuffUntil: this.local.alchemyBuffUntil > nowMs ? this.local.alchemyBuffUntil : 0,
           activeBuffPct: activeAlchemyBuffPct,
           discoveredCount: alchemyDiscovered,
@@ -1003,7 +1027,9 @@ export class BunkerGatewayClient {
           weekKey,
           progress: wonderProgress,
           myContributed: this.local.wonderContributed,
-          contributeCost: 25,
+          contributesToday: this.local.wonderContribsToday,
+          maxDailyContributes: MAX_DAILY_WONDER_CONTRIBS,
+          contributeCost: WONDER_CONTRIBUTE_COST,
           globalYieldPct: wonderYieldPct,
           tiers: wonderTiers,
         },
@@ -1063,10 +1089,11 @@ export class BunkerGatewayClient {
     return { ok: res.ok && body.success !== false, body };
   }
 
-  async fetchBunker(): Promise<BunkerAppData> {
+  async fetchBunker(stationTokens = 0): Promise<BunkerAppData> {
     if (this.supportsServerBunker) {
       try {
-        const res = await fetch(this.url("/api/v1/game/bunker"), { credentials: "include", headers: this.headers(), signal: AbortSignal.timeout(4000) });
+        const qs = stationTokens > 0 ? `?stationTokens=${Math.round(stationTokens)}` : "";
+        const res = await fetch(this.url(`/api/v1/game/bunker${qs}`), { credentials: "include", headers: this.headers(), signal: AbortSignal.timeout(4000) });
         if (res.ok) {
           const body = await res.json();
           if (body?.data) return this.mapServerView(body.data);
@@ -1083,7 +1110,7 @@ export class BunkerGatewayClient {
       const { ok, body } = await this.postBunker("/api/v1/game/bunker/unlock", { floorId });
       if (!ok) return { ok: false, message: String(body.message || "开挖失败"), data: await this.fetchBunker() };
       const d = body.data as Record<string, unknown>;
-      return { ok: true, message: `${floorId.toUpperCase()} 开挖完成（+50 赛季经验）`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
+      return { ok: true, message: `${floorId.toUpperCase()} 开挖完成（+25 赛季经验）`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
     }
     const idx = FLOOR_CATALOG.findIndex((f) => f.id === floorId);
     const def = FLOOR_CATALOG[idx];
@@ -1096,11 +1123,14 @@ export class BunkerGatewayClient {
     this.local.points -= cost;
     this.local.floors[floorId] = { unlocked: true, level: 1, chips: [] };
     this.local.stats.totalUpgrades += 1;
-    if (this.local.upgradesToday === 0) this.addLocalPoints(10);
+    if (this.local.upgradesToday === 0) {
+      this.addLocalPoints(10);
+      this.addLocalSeasonXp(45);
+    }
     this.local.upgradesToday += 1;
-    this.addLocalSeasonXp(50);
+    this.addLocalSeasonXp(25);
     saveLocal(this.local);
-    return { ok: true, message: `成功掘通 ${def.code} ${def.name}（+50 赛季经验）`, data: this.buildLocalAppData() };
+    return { ok: true, message: `成功掘通 ${def.code} ${def.name}（+25 赛季经验）`, data: this.buildLocalAppData() };
   }
 
   async upgradeFloor(floorId: FloorId): Promise<{ ok: boolean; hitMilestone?: boolean; message: string; data: BunkerAppData }> {
@@ -1123,9 +1153,12 @@ export class BunkerGatewayClient {
     this.local.points -= f.nextUpgradeCost;
     this.local.floors[floorId].level += 1;
     this.local.stats.totalUpgrades += 1;
-    if (this.local.upgradesToday === 0) this.addLocalPoints(10);
+    if (this.local.upgradesToday === 0) {
+      this.addLocalPoints(10);
+      this.addLocalSeasonXp(45);
+    }
     this.local.upgradesToday += 1;
-    this.addLocalSeasonXp(35);
+    this.addLocalSeasonXp(15);
     const hitMilestone = this.local.floors[floorId].level % 5 === 0;
     saveLocal(this.local);
     const next = this.buildLocalAppData();
@@ -1153,7 +1186,7 @@ export class BunkerGatewayClient {
     if (this.local.points < cost) return { ok: false, message: `积分不足，需 ${cost} 积分`, data: this.buildLocalAppData() };
     this.local.points -= cost;
     this.local.tech[techId] = cur + 1;
-    this.addLocalSeasonXp(30);
+    this.addLocalSeasonXp(15);
     saveLocal(this.local);
     return { ok: true, message: `${def.name} 研发至 Lv.${cur + 1}`, data: this.buildLocalAppData() };
   }
@@ -1256,7 +1289,7 @@ export class BunkerGatewayClient {
     this.local.gacha.tickets += item.tickets;
     this.local.starCores += item.starCores;
     this.local.totalStarCoresEarned += item.starCores;
-    this.addLocalSeasonXp(45);
+    this.addLocalSeasonXp(40);
     saveLocal(this.local);
     return { ok: true, message: `解锁「${item.name}」：+${item.points} 积分与永久全局 +2%`, data: this.buildLocalAppData() };
   }
@@ -1284,7 +1317,7 @@ export class BunkerGatewayClient {
     }
     this.local.points = 120 + (this.local.relics.relic_drill || 0) * 120;
     this.local.lastCollectAt = Date.now();
-    this.addLocalSeasonXp(200);
+    this.addLocalSeasonXp(150);
     saveLocal(this.local);
     return { ok: true, message: `飞升至纪元 ${this.local.era}，获得 +${gain} 星核（单层等级上限 +5）`, data: this.buildLocalAppData() };
   }
@@ -1304,7 +1337,7 @@ export class BunkerGatewayClient {
     if (this.local.starCores < cost) return { ok: false, message: `星核不足，需 ${cost} 枚星核`, data: this.buildLocalAppData() };
     this.local.starCores -= cost;
     this.local.relics[relicId] = cur + 1;
-    this.addLocalSeasonXp(40);
+    this.addLocalSeasonXp(25);
     saveLocal(this.local);
     return { ok: true, message: `${def.name} 强化至 Lv.${cur + 1}`, data: this.buildLocalAppData() };
   }
@@ -1320,7 +1353,7 @@ export class BunkerGatewayClient {
     if (this.local.points < def.recruitCost) return { ok: false, message: `积分不足，需 ${def.recruitCost}`, data: this.buildLocalAppData() };
     this.local.points -= def.recruitCost;
     this.local.crew[crewId] = { stars: 1, shards: 0, assignedFloor: "" };
-    this.addLocalSeasonXp(40);
+    this.addLocalSeasonXp(25);
     saveLocal(this.local);
     return { ok: true, message: `成功招募 ${def.name}`, data: this.buildLocalAppData() };
   }
@@ -1358,7 +1391,7 @@ export class BunkerGatewayClient {
     if (rec.shards < need) return { ok: false, message: `碎片不足，需 ${need} 片`, data: this.buildLocalAppData() };
     rec.shards -= need;
     rec.stars += 1;
-    this.addLocalSeasonXp(55);
+    this.addLocalSeasonXp(30);
     saveLocal(this.local);
     return { ok: true, message: `成功升至 ${rec.stars} 星`, data: this.buildLocalAppData() };
   }
@@ -1397,7 +1430,7 @@ export class BunkerGatewayClient {
     if (this.local.points < cost) return { ok: false, message: `积分不足，需 ${cost}`, data: this.buildLocalAppData() };
     this.local.points -= cost;
     rec.level += 1;
-    this.addLocalSeasonXp(35);
+    this.addLocalSeasonXp(20);
     saveLocal(this.local);
     return { ok: true, message: `芯片强化至 Lv.${rec.level}`, data: this.buildLocalAppData() };
   }
@@ -1413,7 +1446,7 @@ export class BunkerGatewayClient {
     if (count === 1 && g.tickets >= 1) g.tickets -= 1;
     else if (count === 10 && g.tickets >= 10) g.tickets -= 10;
     else {
-      const cost = count === 10 ? 180 : 20;
+      const cost = count === 10 ? GACHA_TEN_COST : GACHA_SINGLE_COST;
       if (this.local.points < cost) return { ok: false, message: `积分不足，需 ${cost} 积分`, rewards: [], data: this.buildLocalAppData() };
       this.local.points -= cost;
     }
@@ -1460,7 +1493,7 @@ export class BunkerGatewayClient {
         rewards.push({ kind: "invite", id: "vip_invite", name: "AI 天团邀请函", rarity, detail: `+1 邀请函与 +${pts} 积分` });
       }
     }
-    this.addLocalSeasonXp(count * 20);
+    this.addLocalSeasonXp(count * 8);
     saveLocal(this.local);
     return { ok: true, message: count === 10 ? "十连开仓完成" : "扭蛋出仓成功", rewards, data: this.buildLocalAppData() };
   }
@@ -1481,9 +1514,9 @@ export class BunkerGatewayClient {
     const bonusPct = (this.local.tech.vip_magnet || 0) * 10 + (this.local.relics.relic_troupe || 0) * 12;
     const pts = Math.round(def.rewardPoints * (1 + bonusPct / 100));
     this.addLocalPoints(pts);
-    this.addLocalSeasonXp(45);
+    this.addLocalSeasonXp(25);
     this.local.vipsMet[def.id] = (this.local.vipsMet[def.id] || 0) + 1;
-    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + 25;
+    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + 20;
     this.local.stats.vipsTotal += 1;
     let extra = "";
     if (def.id === "cmei" || def.id === "doubao") {
@@ -1516,16 +1549,20 @@ export class BunkerGatewayClient {
       return { ok: true, message: `已领取空投：${d.rewardSummary || ""}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
     }
     const def = STATION_MILESTONE_DEFS.find((m) => m.id === tierId);
-    if (!def || stationTokens < def.targetTokens) return { ok: false, message: "尚未达成该里程碑", data: this.buildLocalAppData() };
+    const curView = this.buildLocalAppData();
+    if (!def || stationTokens < def.targetTokens) return { ok: false, message: "尚未达成该里程碑", data: curView };
+    if (curView.bunker.prosperity < def.minProsperity) {
+      return { ok: false, message: `需地堡繁荣度达 ${def.minProsperity}（当前 ${curView.bunker.prosperity}）`, data: curView };
+    }
     const wk = this.local.weekKey;
     const list = this.local.claimedMilestones[wk] || [];
-    if (list.includes(def.id)) return { ok: false, message: "本周已领取", data: this.buildLocalAppData() };
+    if (list.includes(def.id)) return { ok: false, message: "本周已领取", data: curView };
     list.push(def.id);
     this.local.claimedMilestones[wk] = list;
     this.addLocalPoints(def.points);
     this.local.gacha.tickets += def.tickets;
     this.local.vipInvites += def.invites;
-    this.addLocalSeasonXp(60);
+    this.addLocalSeasonXp(45);
     saveLocal(this.local);
     return { ok: true, message: `已领取空投：${def.rewardSummary}`, data: this.buildLocalAppData() };
   }
@@ -1548,7 +1585,7 @@ export class BunkerGatewayClient {
         collected *= 2;
       }
       this.addLocalPoints(collected);
-      this.addLocalSeasonXp(25);
+      this.addLocalSeasonXp(20);
       this.local.lastCollectAt = Date.now();
       saveLocal(this.local);
     }
@@ -1593,7 +1630,7 @@ export class BunkerGatewayClient {
         }
       }
       this.addLocalPoints(awarded);
-      this.addLocalSeasonXp(15);
+      this.addLocalSeasonXp(8);
       this.local.stats.eventsTotal += 1;
       saveLocal(this.local);
     }
@@ -1626,7 +1663,7 @@ export class BunkerGatewayClient {
     const awarded = Math.round((15 + Math.min(30, (st.current - 1) * 3)) * socialMult);
     this.addLocalPoints(awarded);
     this.local.gacha.tickets += 1;
-    this.addLocalSeasonXp(60);
+    this.addLocalSeasonXp(120);
     let streakBonusMsg = "";
     if (st.current % 7 === 0) {
       this.local.gacha.tickets += 2;
@@ -1658,7 +1695,7 @@ export class BunkerGatewayClient {
       this.local.stationKudos[k] = (this.local.stationKudos[k] || 0) + 1;
       awarded = 5;
       this.addLocalPoints(awarded);
-      this.addLocalSeasonXp(25);
+      this.addLocalSeasonXp(35);
       saveLocal(this.local);
     }
     return { awarded, data: this.buildLocalAppData() };
@@ -1677,7 +1714,7 @@ export class BunkerGatewayClient {
       this.local.bossPoke = true;
       awarded = 5;
       this.addLocalPoints(awarded);
-      this.addLocalSeasonXp(25);
+      this.addLocalSeasonXp(35);
       saveLocal(this.local);
     }
     return { awarded, data: this.buildLocalAppData() };
@@ -1690,14 +1727,17 @@ export class BunkerGatewayClient {
       const d = body.data as Record<string, unknown>;
       return { ok: true, message: "全堡进入 10 分钟 2x Fever 黄金超频，紧急危机涌现！", data: this.mapServerView(d.engagement as Record<string, unknown>) };
     }
-    const cost = this.local.stressTestsToday === 0 ? 0 : 30;
+    if (this.local.stressTestsToday >= MAX_DAILY_STRESS_TESTS) {
+      return { ok: false, message: `今日压力测试已达 ${MAX_DAILY_STRESS_TESTS} 次上限，明日重置`, data: this.buildLocalAppData() };
+    }
+    const cost = STRESS_TEST_COSTS[this.local.stressTestsToday] ?? STRESS_TEST_COSTS[STRESS_TEST_COSTS.length - 1];
     if (cost > 0 && this.local.points < cost) {
       return { ok: false, message: `积分不足，再次开启压力测试需 ${cost} 积分`, data: this.buildLocalAppData() };
     }
     if (cost > 0) this.local.points -= cost;
     this.local.stressTestsToday += 1;
-    this.addLocalPoints(20);
-    this.addLocalSeasonXp(50);
+    this.addLocalPoints(15);
+    this.addLocalSeasonXp(25);
     this.local.feverUntil = Math.max(this.local.feverUntil, Date.now()) + 10 * 60 * 1000;
     saveLocal(this.local);
     return { ok: true, message: "全堡进入 10 分钟 2x Fever 黄金超频，紧急危机涌现！", data: this.buildLocalAppData() };
@@ -1712,11 +1752,15 @@ export class BunkerGatewayClient {
     }
     const def = AI_SQUAD_CATALOG.find((v) => v.id === vipId);
     if (!def) return { ok: false, message: "未知角色", data: this.buildLocalAppData() };
-    if (this.local.points < 25) return { ok: false, message: "积分不足，特调饮品需 25 积分", data: this.buildLocalAppData() };
-    this.local.points -= 25;
-    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + 45;
+    if (this.local.vipGiftsToday >= MAX_DAILY_VIP_GIFTS) {
+      return { ok: false, message: `今日特调投喂已达 ${MAX_DAILY_VIP_GIFTS} 次上限`, data: this.buildLocalAppData() };
+    }
+    if (this.local.points < VIP_GIFT_COST) return { ok: false, message: `积分不足，特调饮品需 ${VIP_GIFT_COST} 积分`, data: this.buildLocalAppData() };
+    this.local.points -= VIP_GIFT_COST;
+    this.local.vipGiftsToday += 1;
+    this.local.vipAffinity[def.id] = (this.local.vipAffinity[def.id] || 0) + 25;
     const lv = affinityProgressForXp(this.local.vipAffinity[def.id] + (this.local.vipsMet[def.id] || 0) * 10).level;
-    this.addLocalSeasonXp(35);
+    this.addLocalSeasonXp(20);
     saveLocal(this.local);
     return { ok: true, message: `送上「${def.favDrink}」，${def.name} 羁绊 Lv.${lv}`, data: this.buildLocalAppData() };
   }
@@ -1777,7 +1821,7 @@ export class BunkerGatewayClient {
       else this.local.chips[pick.id].count += 1;
       msg = `重铸跃升获得 [${nextR}]「${pick.name}」`;
     }
-    this.addLocalSeasonXp(45);
+    this.addLocalSeasonXp(25);
     saveLocal(this.local);
     return { ok: true, message: msg, data: this.buildLocalAppData() };
   }
@@ -1801,10 +1845,10 @@ export class BunkerGatewayClient {
         data: this.mapServerView(d.engagement as Record<string, unknown>),
       };
     }
-    if (this.local.alchemyToday >= 6) {
-      return { ok: false, message: "今日炼丹炉已达 6 次上限，明日再来开炉", data: this.buildLocalAppData() };
+    if (this.local.alchemyToday >= MAX_DAILY_ALCHEMY) {
+      return { ok: false, message: `今日炼丹炉已达 ${MAX_DAILY_ALCHEMY} 次上限，明日再来开炉`, data: this.buildLocalAppData() };
     }
-    const cost = this.local.alchemyToday === 0 ? 0 : 30;
+    const cost = ALCHEMY_COSTS[this.local.alchemyToday] ?? ALCHEMY_COSTS[ALCHEMY_COSTS.length - 1];
     if (cost > 0 && this.local.points < cost) {
       return { ok: false, message: `积分不足，开炉需 ${cost} 积分`, data: this.buildLocalAppData() };
     }
@@ -1843,11 +1887,11 @@ export class BunkerGatewayClient {
       extra = "，全堡 +30% 产速（20分钟）";
     } else if (recipe.id === "pill_cot") {
       pts = 42;
-      this.addLocalSeasonXp(60);
-      extra = "，+60 赛季经验";
+      this.addLocalSeasonXp(35);
+      extra = "，+35 赛季经验";
     }
     this.addLocalPoints(pts);
-    this.addLocalSeasonXp(35);
+    this.addLocalSeasonXp(20);
     saveLocal(this.local);
     return {
       ok: true,
@@ -1942,7 +1986,7 @@ export class BunkerGatewayClient {
     const gotTicket = Math.random() < 0.35;
     if (gotTicket) this.local.gacha.tickets += 1;
     this.addLocalPoints(pts);
-    this.addLocalSeasonXp(35);
+    this.addLocalSeasonXp(20);
     saveLocal(this.local);
     return {
       ok: true,
@@ -1955,29 +1999,37 @@ export class BunkerGatewayClient {
   async contributeWonder(stationTokens: number): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
     if (this.supportsServerBunker) {
       const { ok, body } = await this.postBunker("/api/v1/game/bunker/wonder/contribute", { stationTokens });
-      if (!ok) return { ok: false, message: String(body.message || "投料失败"), data: await this.fetchBunker() };
+      if (!ok) return { ok: false, message: String(body.message || "投料失败"), data: await this.fetchBunker(stationTokens) };
       const d = body.data as Record<string, unknown>;
       return {
         ok: true,
-        message: `共建投料 +25，获赠 ${d.shardName ? `${d.shardName}碎片 +1 与 ` : ""}+45 赛季经验`,
+        message: `共建投料 +${WONDER_CONTRIBUTE_COST}，${d.shardName ? `获赠 ${d.shardName}碎片 +1 与 ` : ""}+15 赛季经验`,
         data: this.mapServerView(d.engagement as Record<string, unknown>),
       };
     }
-    if (this.local.points < 25) return { ok: false, message: "积分不足，共建投料需 25 积分", data: this.buildLocalAppData() };
-    this.local.points -= 25;
-    this.local.wonderContributed += 25;
+    if (this.local.wonderContribsToday >= MAX_DAILY_WONDER_CONTRIBS) {
+      return { ok: false, message: `今日奇观共建投料已达 ${MAX_DAILY_WONDER_CONTRIBS} 次上限`, data: this.buildLocalAppData() };
+    }
+    if (this.local.points < WONDER_CONTRIBUTE_COST) return { ok: false, message: `积分不足，共建投料需 ${WONDER_CONTRIBUTE_COST} 积分`, data: this.buildLocalAppData() };
+    this.local.points -= WONDER_CONTRIBUTE_COST;
+    this.local.wonderContribsToday += 1;
+    this.local.wonderContributed += WONDER_CONTRIBUTE_COST;
     const cids = Object.keys(this.local.crew);
     const cid = cids[Math.floor(Math.random() * cids.length)];
-    if (cid) this.local.crew[cid].shards += 1;
-    this.addLocalSeasonXp(45);
+    let gotShard = false;
+    if (cid && Math.random() < 0.4) {
+      this.local.crew[cid].shards += 1;
+      gotShard = true;
+    }
+    this.addLocalSeasonXp(15);
     saveLocal(this.local);
-    return { ok: true, message: "共建投料 +25，获赠小马碎片 +1 与 +45 赛季经验", data: this.buildLocalAppData() };
+    return { ok: true, message: `共建投料 +${WONDER_CONTRIBUTE_COST}，${gotShard ? "获赠小马碎片 +1 与 " : ""}+15 赛季经验`, data: this.buildLocalAppData() };
   }
 
   async claimWonderTier(tier: number, stationTokens: number): Promise<{ ok: boolean; message: string; data: BunkerAppData }> {
     if (this.supportsServerBunker) {
       const { ok, body } = await this.postBunker("/api/v1/game/bunker/wonder/claim", { tier, stationTokens });
-      if (!ok) return { ok: false, message: String(body.message || "领取失败"), data: await this.fetchBunker() };
+      if (!ok) return { ok: false, message: String(body.message || "领取失败"), data: await this.fetchBunker(stationTokens) };
       const d = body.data as Record<string, unknown>;
       return { ok: true, message: `领取奇观宝箱：${d.rewardSummary}`, data: this.mapServerView(d.engagement as Record<string, unknown>) };
     }
@@ -1985,6 +2037,7 @@ export class BunkerGatewayClient {
     const tState = cur.bunker.wonder.tiers.find((t) => t.tier === tier);
     const tDef = WONDER_TIERS.find((t) => t.tier === tier);
     if (!tState?.reached || !tDef) return { ok: false, message: "奇观进度尚未达成", data: cur };
+    if (!tState.contribMet) return { ok: false, message: `需个人累计投料满 ${tDef.minContrib} 才可领取（当前 ${cur.bunker.wonder.myContributed}）`, data: cur };
     const wk = this.local.weekKey;
     const list = this.local.claimedWonderTiers[wk] || [];
     if (list.includes(tier)) return { ok: false, message: "已领取该阶段奇观奖励", data: cur };
@@ -1994,7 +2047,7 @@ export class BunkerGatewayClient {
     this.local.gacha.tickets += tDef.tickets;
     this.local.starCores += tDef.starCores;
     this.local.totalStarCoresEarned += tDef.starCores;
-    this.addLocalSeasonXp(70);
+    this.addLocalSeasonXp(55);
     saveLocal(this.local);
     return { ok: true, message: `领取奇观宝箱：${tDef.rewardSummary}`, data: this.buildLocalAppData() };
   }

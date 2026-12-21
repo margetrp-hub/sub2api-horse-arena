@@ -88,13 +88,21 @@ test("multi-floor bunker progression supports floor unlock, sequential digging, 
       assert.equal(init.data.bunker.totalFloors, 11);
       assert.ok(init.data.bunker.pendingCollect > 0);
 
-      // Collect idle yield
+      // Collect idle yield (~35 pts -> 115 pts) + checkin (+15 -> 130 pts) so B3 (120 pts) is affordable on Day 1!
       const col = await (await fetch(`${base}/api/v1/game/bunker/collect`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
       })).json();
       assert.ok(col.data.collected > 0);
+
+      // Daily checkin +15 (idempotent)
+      const ck = await (await fetch(`${base}/api/v1/game/engagement/checkin`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })).json();
+      assert.equal(ck.data.awardedPoints, 15);
 
       // Trying to skip B3 and unlock B4 fails cleanly
       const skipRes = await fetch(`${base}/api/v1/game/bunker/unlock`, {
@@ -104,7 +112,7 @@ test("multi-floor bunker progression supports floor unlock, sequential digging, 
       });
       assert.equal(skipRes.status, 400);
 
-      // Unlock B3 (costs 35, triggers first daily upgrade quest bonus +10)
+      // Unlock B3 (costs 120, triggers first daily upgrade quest bonus +10 and lifts prosperity >= 360)
       const u3 = await (await fetch(`${base}/api/v1/game/bunker/unlock`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -115,7 +123,40 @@ test("multi-floor bunker progression supports floor unlock, sequential digging, 
       assert.equal(u3.data.questBonus, 10);
       assert.equal(u3.data.engagement.bunker.deepestCode, "B3");
 
-      // Upgrade B1 to Lv.2 (costs 30)
+      // Claim Tier 1 weekly station milestone (500M + prosperity >= 360) -> +45 pts
+      const msRes = await (await fetch(`${base}/api/v1/game/bunker/milestone/claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tierId: "ms_500m", stationTokens: 1_200_000_000 }),
+      })).json();
+      assert.equal(msRes.success, true);
+      assert.equal(msRes.data.claimed, true);
+
+      // Greet VIP + free Fever 2x to gather enough points to upgrade B1 (75 pts) & battery tech (70 pts)
+      const vipRes = await (await fetch(`${base}/api/v1/game/bunker/vip/greet`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vipId: "hajimi", useInvite: true }),
+      })).json();
+      assert.equal(vipRes.success, true);
+      assert.ok(vipRes.data.awardedPoints >= 18);
+
+      const gachaRes = await (await fetch(`${base}/api/v1/game/bunker/gacha/roll`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count: 1 }),
+      })).json();
+      assert.equal(gachaRes.success, true);
+      assert.equal(gachaRes.data.rewards.length, 1);
+
+      const assignRes = await (await fetch(`${base}/api/v1/game/bunker/crew/assign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ crewId: "tea_ju", floorId: "b3" }),
+      })).json();
+      assert.equal(assignRes.success, true);
+
+      // Upgrade B1 to Lv.2 (costs 75)
       const up1 = await (await fetch(`${base}/api/v1/game/bunker/upgrade`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -132,15 +173,23 @@ test("multi-floor bunker progression supports floor unlock, sequential digging, 
       })).json();
       assert.equal(ev.data.awardedPoints, 3);
 
-      // Daily checkin +15 (idempotent)
-      const ck = await (await fetch(`${base}/api/v1/game/engagement/checkin`, {
+      // Claim ach_depth_b3 (+35 pts) + free stress test (+15 pts) + free alchemy (+20+ pts) -> fund battery tech (70 pts)
+      await fetch(`${base}/api/v1/game/bunker/achievement/claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ achievementId: "ach_depth_b3" }),
+      });
+      await fetch(`${base}/api/v1/game/bunker/stress-test`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
-      })).json();
-      assert.equal(ck.data.awardedPoints, 15);
+      });
+      await fetch(`${base}/api/v1/game/bunker/alchemy/brew`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ temp: "balanced", context: "128k", batch: "steady" }),
+      });
 
-      // Deep idle gameplay: tech upgrade, crew assign, gacha roll, AI VIP greet, station milestone airdrop
       const techRes = await (await fetch(`${base}/api/v1/game/bunker/tech/upgrade`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -148,37 +197,6 @@ test("multi-floor bunker progression supports floor unlock, sequential digging, 
       })).json();
       assert.equal(techRes.success, true);
       assert.equal(techRes.data.newLevel, 1);
-
-      const assignRes = await (await fetch(`${base}/api/v1/game/bunker/crew/assign`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ crewId: "tea_ju", floorId: "b3" }),
-      })).json();
-      assert.equal(assignRes.success, true);
-
-      const gachaRes = await (await fetch(`${base}/api/v1/game/bunker/gacha/roll`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ count: 1 }),
-      })).json();
-      assert.equal(gachaRes.success, true);
-      assert.equal(gachaRes.data.rewards.length, 1);
-
-      const vipRes = await (await fetch(`${base}/api/v1/game/bunker/vip/greet`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ vipId: "hajimi", useInvite: true }),
-      })).json();
-      assert.equal(vipRes.success, true);
-      assert.ok(vipRes.data.awardedPoints >= 18);
-
-      const msRes = await (await fetch(`${base}/api/v1/game/bunker/milestone/claim`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tierId: "ms_5m", stationTokens: 12_000_000 }),
-      })).json();
-      assert.equal(msRes.success, true);
-      assert.equal(msRes.data.claimed, true);
     });
 
     // Reload from disk to verify persistence
@@ -194,68 +212,84 @@ test("multi-floor bunker progression supports floor unlock, sequential digging, 
   }
 });
 
-test("multi-month progression: streak, season pass, expeditions, achievements, floor milestones, and era ascension", async () => {
+test("multi-month progression: streak, season pass (300 XP/lv), expeditions, achievements, floor milestones, and era ascension", async () => {
   const store = createEngagementStore();
   const t0 = new Date("2026-12-20T04:00:00Z");
 
-  // Day 1 checkin -> streak 1, +60 season XP
+  // Day 1 checkin -> streak 1, +120 season XP (still Lv.0 since 300 XP/level!)
   const d1 = store.checkin("u:99", "长线堡主", t0);
   assert.equal(d1.awardedPoints, 15);
   assert.equal(d1.engagement.bunker.streak.current, 1);
-  assert.equal(d1.engagement.bunker.season.xp, 60);
+  assert.equal(d1.engagement.bunker.season.xp, 120);
+  assert.equal(d1.engagement.bunker.season.level, 0);
 
-  // Day 2 consecutive checkin -> streak 2, +18 pts, total 120 XP -> Season Lv.1 unlocked!
+  // Day 2 & Day 3 consecutive checkins -> 360 XP -> Season Lv.1 unlocked!
   const t1 = new Date(t0.getTime() + 86400 * 1000);
   const d2 = store.checkin("u:99", "长线堡主", t1);
   assert.equal(d2.awardedPoints, 18);
   assert.equal(d2.engagement.bunker.streak.current, 2);
-  assert.equal(d2.engagement.bunker.season.level, 1);
+  const t2 = new Date(t1.getTime() + 86400 * 1000);
+  const d3 = store.checkin("u:99", "长线堡主", t2);
+  assert.equal(d3.engagement.bunker.season.level, 1);
 
   // Claim Season Pass Lv.1 reward
-  const spClaim = store.claimSeasonReward("u:99", 1, "长线堡主", t1);
+  const spClaim = store.claimSeasonReward("u:99", 1, "长线堡主", t2);
   assert.equal(spClaim.claimed, true);
 
   // Start a 15m expedition with wrench_qiang, verify early claim rejected, then claim after 16m
-  const expStart = store.startExpedition("u:99", "exp_15m", "wrench_qiang", "长线堡主", t1);
+  const expStart = store.startExpedition("u:99", "exp_15m", "wrench_qiang", "长线堡主", t2);
   assert.equal(expStart.started, true);
   const expId = expStart.expedition.id;
-  assert.throws(() => store.claimExpedition("u:99", expId, "长线堡主", t1));
-  const tAfterExp = new Date(t1.getTime() + 16 * 60 * 1000);
+  assert.throws(() => store.claimExpedition("u:99", expId, "长线堡主", t2));
+  const tAfterExp = new Date(t2.getTime() + 16 * 60 * 1000);
   const expClaim = store.claimExpedition("u:99", expId, "长线堡主", tAfterExp);
   assert.equal(expClaim.claimed, true);
-  assert.ok(expClaim.awardedPoints >= 35);
+  assert.ok(expClaim.awardedPoints >= 40);
 
-  // Unlock B3 -> unlocks achievement ach_depth_b3, claim it for permanent +2%
+  // Unlock B3 (120 pts) -> unlocks achievement ach_depth_b3, claim it for permanent +2%
   const u3 = store.unlockFloor("u:99", "b3", "长线堡主", tAfterExp);
   assert.equal(u3.unlocked, true);
   const achRes = store.claimAchievement("u:99", "ach_depth_b3", "长线堡主", tAfterExp);
   assert.equal(achRes.claimed, true);
   assert.equal(achRes.engagement.bunker.codex.achievementBonusPct, 2);
 
-  // Push prosperity via deep unlocks/upgrades to trigger Era 2 Ascension & Star Relic upgrade
-  for (let i = 0; i < 6; i += 1) {
-    store.claimStationMilestone("u:99", ["ms_5m", "ms_20m", "ms_60m", "ms_150m", "ms_400m", "ms_1b"][i], 1_500_000_000, "长线堡主", tAfterExp);
-  }
-  store.unlockFloor("u:99", "b4", "长线堡主", tAfterExp);
-  store.unlockFloor("u:99", "b5", "长线堡主", tAfterExp);
-  // Upgrade B1 to Lv.5 to verify 5-level milestone x1.5
-  for (let lv = 2; lv <= 5; lv += 1) {
-    const r = store.upgradeFloor("u:99", "b1", "长线堡主", tAfterExp);
-    if (lv === 5) {
-      assert.equal(r.hitMilestone, true);
-      assert.equal(r.milestoneMult, 1.5);
+  // Simulate multi-week offline growth across days to legitimately reach B1 Lv.5 + Era 2 Ascension (Prosperity >= 1800)
+  let simTime = new Date(tAfterExp.getTime());
+  for (let day = 1; day <= 35; day += 1) {
+    simTime = new Date(simTime.getTime() + 86400 * 1000);
+    store.checkin("u:99", "长线堡主", simTime);
+    store.collectIdleYield("u:99", "长线堡主", simTime);
+    const v = store.getView("u:99", "长线堡主", simTime);
+    // Unlock next floor or upgrade cheapest unlocked floor when affordable
+    const nextLocked = v.bunker.floors.find((f) => !f.unlocked);
+    if (nextLocked && v.gamePoints >= nextLocked.discountedUnlockCost) {
+      store.unlockFloor("u:99", nextLocked.id, "长线堡主", simTime);
+    } else {
+      const upTarget = v.bunker.floors
+        .filter((f) => f.unlocked && f.nextUpgradeCost !== null && v.gamePoints >= f.nextUpgradeCost)
+        .sort((a, b) => a.nextUpgradeCost - b.nextUpgradeCost)[0];
+      if (upTarget) store.upgradeFloor("u:99", upTarget.id, "长线堡主", simTime);
+    }
+    const v2 = store.getView("u:99", "长线堡主", simTime);
+    if (v2.bunker.prestige.canAscend && (v2.bunker.floors.find((f) => f.id === "b1")?.level ?? 0) >= 5) {
+      break;
     }
   }
-  const asc = store.ascendBunker("u:99", "长线堡主", tAfterExp);
+  const preAsc = store.getView("u:99", "长线堡主", simTime);
+  const b1Before = preAsc.bunker.floors.find((f) => f.id === "b1");
+  assert.ok(b1Before.level >= 5, `expected b1 >= Lv.5, got ${b1Before.level}`);
+  assert.ok(b1Before.milestoneMult >= 1.5);
+  assert.equal(preAsc.bunker.prestige.canAscend, true);
+
+  const asc = store.ascendBunker("u:99", "长线堡主", simTime);
   assert.equal(asc.ascended, true);
   assert.equal(asc.newEra, 2);
   assert.ok(asc.gainCores >= 3);
-  // Floor maxLevel rose from 10 to 15 and achievements/crew were preserved!
   const b1After = asc.engagement.bunker.floors.find((f) => f.id === "b1");
   assert.equal(b1After.maxLevel, 15);
   assert.equal(asc.engagement.bunker.achievements.claimedCount, 1);
 
-  const relicRes = store.upgradeRelic("u:99", "relic_drill", "长线堡主", tAfterExp);
+  const relicRes = store.upgradeRelic("u:99", "relic_drill", "长线堡主", simTime);
   assert.equal(relicRes.upgraded, true);
   assert.equal(relicRes.newLevel, 1);
 });
@@ -265,11 +299,14 @@ test("6-pillar expanded gameplay: Fever 2x, AI Advisor, Crew Synergy, Chip Sets 
   // 02:30 Shanghai time (18:30 UTC prev day) -> triggers Night Owl +15%
   const tNight = new Date("2026-12-19T18:30:00Z");
 
-  // Give player u:101 ample points via weekly station milestones to test all systems cleanly
-  for (const ms of ["ms_5m", "ms_20m", "ms_60m", "ms_150m", "ms_400m", "ms_1b"]) {
-    store.claimStationMilestone("u:101", ms, 2_000_000_000, "王牌堡主", tNight);
+  // Simulate a few days of idle farming so u:101 has legitimate points for testing all 6 pillars
+  let curT = new Date(tNight.getTime() - 6 * 86400 * 1000);
+  for (let d = 0; d < 6; d += 1) {
+    curT = new Date(curT.getTime() + 86400 * 1000);
+    store.checkin("u:101", "王牌堡主", curT);
+    store.collectIdleYield("u:101", "王牌堡主", curT);
   }
-  // Create real neighbor u:202
+  // Create real neighbor u:202 on tNight
   store.checkin("u:202", "隔壁老马", tNight);
 
   const baseView = store.getView("u:101", "王牌堡主", tNight);
@@ -287,12 +324,14 @@ test("6-pillar expanded gameplay: Fever 2x, AI Advisor, Crew Synergy, Chip Sets 
   const crisis = store.handleBunkerEvent("u:101", "overload_429", "王牌堡主", tNight);
   assert.ok(crisis.awardedPoints >= 16);
 
-  // 2. AI Squad Affinity & B1 Chief Resident Advisor signing (cmei -> -8% build discount & +15% yield)
+  // 2. AI Squad Affinity & B1 Chief Resident Advisor signing (needs Lv.3 = 100 XP: 3 gifts on day 1 = 75 + greet = 105!)
   assert.throws(() => store.setAdvisorVip("u:101", "cmei", "王牌堡主", tNight));
   store.giftAiVip("u:101", "cmei", "王牌堡主", tNight);
-  const g2 = store.giftAiVip("u:101", "cmei", "王牌堡主", tNight);
-  assert.ok(g2.affinityLevel >= 3);
-  assert.equal(g2.canSignAdvisor, true);
+  store.giftAiVip("u:101", "cmei", "王牌堡主", tNight);
+  store.giftAiVip("u:101", "cmei", "王牌堡主", tNight);
+  // 4th gift on same day is blocked by daily cap (3/day)!
+  assert.throws(() => store.giftAiVip("u:101", "cmei", "王牌堡主", tNight));
+  store.greetAiVip("u:101", "cmei", true, "王牌堡主", tNight);
   const adv = store.setAdvisorVip("u:101", "cmei", "王牌堡主", tNight);
   assert.equal(adv.advisorVipId, "cmei");
   assert.equal(adv.engagement.bunker.advisorVipId, "cmei");
@@ -322,10 +361,10 @@ test("6-pillar expanded gameplay: Fever 2x, AI Advisor, Crew Synergy, Chip Sets 
   assert.equal(help.helped, true);
   assert.equal(help.neighbor.helpedToday, true);
   const u202View = store.getView("u:202", "隔壁老马", tNight);
-  assert.equal(u202View.gamePoints, 80 + 15 + 15); // 80 start + 15 checkin + 15 neighbor gift!
+  assert.equal(u202View.gamePoints, 80 + 15 + 15);
   assert.equal(u202View.bunker.social.recentLogs.length, 1);
 
-  // 6. Server-wide Weekly Wonder contribute & tier 1 chest claim via HTTP routes
+  // 6. Server-wide Weekly Wonder contribute (2x 60 = 120 meets Stage 1 minContrib!) & claim via HTTP routes
   const app = createApp(
     { source: "newapi", host: "127.0.0.1", port: 0, baseUrl: "", accessToken: "", userId: "", timeoutMs: 1000, cacheMs: 1000, timezoneOffsetMinutes: 480, corsOrigins: ["*"] },
     async () => [],
@@ -335,18 +374,32 @@ test("6-pillar expanded gameplay: Fever 2x, AI Advisor, Crew Synergy, Chip Sets 
     store,
   );
   await withServer(app, async (base) => {
-    const contrib = await (await fetch(`${base}/api/v1/game/bunker/wonder/contribute`, {
+    const contrib1 = await (await fetch(`${base}/api/v1/game/bunker/wonder/contribute`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stationTokens: 500_000_000 }),
+      body: JSON.stringify({ stationTokens: 1_500_000_000 }),
     })).json();
-    assert.equal(contrib.success, true);
-    assert.ok(contrib.data.engagement.bunker.wonder.progress >= 1000);
+    assert.equal(contrib1.success, true);
+    assert.ok(contrib1.data.engagement.bunker.wonder.progress >= 2500);
 
+    // After only 1 contribution (60 < 120 minContrib), Stage 1 claim is strictly rejected!
+    const earlyClaim = await fetch(`${base}/api/v1/game/bunker/wonder/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier: 1, stationTokens: 1_500_000_000 }),
+    });
+    assert.equal(earlyClaim.status, 400);
+
+    // 2nd contribution reaches 120 -> Stage 1 chest unlocks cleanly!
+    await fetch(`${base}/api/v1/game/bunker/wonder/contribute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stationTokens: 1_500_000_000 }),
+    });
     const claimW = await (await fetch(`${base}/api/v1/game/bunker/wonder/claim`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tier: 1, stationTokens: 500_000_000 }),
+      body: JSON.stringify({ tier: 1, stationTokens: 1_500_000_000 }),
     })).json();
     assert.equal(claimW.success, true);
     assert.equal(claimW.data.claimed, true);
@@ -356,4 +409,39 @@ test("6-pillar expanded gameplay: Fever 2x, AI Advisor, Crew Synergy, Chip Sets 
     assert.equal(visitHttp.data.name, "路人大佬");
     assert.ok(visitHttp.data.floors.length === 11);
   });
+});
+
+test("anti-avalanche pacing: brand-new player on 17.48B live server cannot sweep all rewards on Day 1", async () => {
+  const store = createEngagementStore();
+  const now = new Date("2026-12-21T04:00:00Z");
+  const liveTokens = 17_480_000_000; // Real ohlao.cfd weekly traffic
+
+  const fresh = store.getView("u:777", "萌新堡主", now, liveTokens);
+  // 1. Wonder progress does NOT overflow Stage 3 (18000) or Stage 4 (40000) on live 17.48B traffic!
+  assert.ok(fresh.bunker.wonder.progress > 10000 && fresh.bunker.wonder.progress < 15000);
+  // 2. Zero Wonder tiers are claimable with 0 personal contribution!
+  assert.equal(fresh.bunker.wonder.tiers.filter((t) => t.claimable).length, 0);
+  assert.throws(() => store.claimWonderTier("u:777", 1, liveTokens, "萌新堡主", now));
+  // 3. Even Tier 1 Station Airdrop (minProsperity 360) is locked until player actually upgrades/digs!
+  assert.ok(fresh.bunker.prosperity < 360);
+  assert.throws(() => store.claimStationMilestone("u:777", "ms_500m", liveTokens, "萌新堡主", now));
+  assert.throws(() => store.claimStationMilestone("u:777", "ms_15b", liveTokens, "萌新堡主", now));
+
+  // 4. Simulate realistic Day 1 full loop: collect idle + checkin + dig B3 + claim Tier 1 airdrop + 2 free rolls + free stress + free alchemy
+  store.collectIdleYield("u:777", "萌新堡主", now);
+  store.checkin("u:777", "萌新堡主", now);
+  store.unlockFloor("u:777", "b3", "萌新堡主", now);
+  store.claimStationMilestone("u:777", "ms_500m", liveTokens, "萌新堡主", now);
+  // Tier 2 (minProsperity 560) STILL locked on Day 1!
+  assert.throws(() => store.claimStationMilestone("u:777", "ms_2b", liveTokens, "萌新堡主", now));
+  store.rollGacha("u:777", 1, "萌新堡主", now);
+  store.rollGacha("u:777", 1, "萌新堡主", now);
+  store.startStressTest("u:777", "萌新堡主", now);
+  store.brewAlchemy("u:777", { temp: "balanced", context: "128k", batch: "steady" }, "萌新堡主", now);
+
+  const endDay1 = store.getView("u:777", "萌新堡主", now, liveTokens);
+  // Day 1 ends cleanly at Season Lv.1 (NOT Lv.10+ or Lv.30!) and CANNOT ascend yet!
+  assert.ok(endDay1.bunker.season.level >= 1 && endDay1.bunker.season.level <= 2, `Day 1 season level=${endDay1.bunker.season.level}`);
+  assert.equal(endDay1.bunker.prestige.canAscend, false);
+  assert.equal(endDay1.bunker.deepestCode, "B3");
 });
