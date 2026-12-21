@@ -146,6 +146,7 @@ export interface BunkerCanvasCallbacks {
   onClickGacha: () => void;
   onClickWonder?: () => void;
   onGreetVip: (vipId: string, fromInvite: boolean, x: number, y: number) => void;
+  onPokeAdvisor?: (vipId: string) => void;
   onElevatorArrive?: () => void;
 }
 
@@ -469,6 +470,8 @@ export class BunkerCanvas {
 
     const unlocked = UNDERGROUND_FLOORS.filter((id) => this.isFloorUnlocked(id));
     this.residents.syncCrew(crew, unlocked, FLOOR_BASELINES);
+    const adv = this.advisorVipId ? vips.find((v) => v.id === this.advisorVipId) ?? null : null;
+    this.residents.syncAdvisor(adv, unlocked, FLOOR_BASELINES);
   }
 
   getCanvasElement(): HTMLCanvasElement {
@@ -810,7 +813,7 @@ export class BunkerCanvas {
       return;
     }
 
-    if (this.residents.hitTestVip(world.x, world.y)) {
+    if (this.residents.hitTestVip(world.x, world.y) || this.residents.hitTestAdvisor(world.x, world.y)) {
       this.canvas.style.cursor = "pointer";
       return;
     }
@@ -859,6 +862,15 @@ export class BunkerCanvas {
       const { vip, fromInvite, x, y } = vipHit;
       this.residents.dismissVip();
       this.callbacks.onGreetVip(vip.id, fromInvite, x, y - 64);
+      return;
+    }
+
+    // 1b. Chief Resident AI Advisor poke interaction!
+    const advHit = this.residents.hitTestAdvisor(world.x, world.y);
+    if (advHit) {
+      this.residents.pokeAdvisor();
+      this.spawnBurst(advHit.x, advHit.y - 84, advHit.vip.accentColor, 14);
+      this.callbacks.onPokeAdvisor?.(advHit.vip.id);
       return;
     }
 
@@ -1928,12 +1940,9 @@ export class BunkerCanvas {
     // 3. Tier-aware volumetric god-rays, kinetic VFX & prestige architectural lighting
     this.drawFloorKineticLighting(ctx, id, r, level, visualTier, floor?.equippedChipIds.length ?? 0);
 
-    // 3b. B1 Chief Resident AI Advisor standing beside Cow Boss's executive desk!
-    if (id === "b1" && this.advisorVipId) {
-      const adv = this.vipsCatalog.find((v) => v.id === this.advisorVipId);
-      if (adv) {
-        this.residents.drawStandingAdvisor(ctx, adv, r.baselineY, this.tick);
-      }
+    // 3b. Living Chief Resident AI Advisor patrolling unlocked floors!
+    if (this.residents.advisor && this.residents.advisor.phase !== "riding" && this.residents.advisor.floorId === id) {
+      this.residents.drawAdvisor(ctx, this.tick, this.residents.advisor.vip.id === this.favoriteVipId);
     }
 
     // 4. Independent Living 3A Horse Crew patrolling this floor (true silhouette shadows + room-mood multiply lighting!)
@@ -2491,7 +2500,7 @@ export class BunkerCanvas {
       ctx.drawImage(this.elevatorCageImg, cageLeft, cageTop, cageW, cageH);
     }
 
-    // 7. Riding 3A Horse Crew inside the brass cage
+    // 7. Riding 3A Horse Crew & Chief AI Advisor inside the brass cage
     for (const r of this.residents.list) {
       if (r.phase === "riding") {
         ctx.save();
@@ -2499,6 +2508,12 @@ export class BunkerCanvas {
         this.residents.drawResident(ctx, { ...r, x: cx, y: cageFloorY - 8 }, this.tick);
         ctx.restore();
       }
+    }
+    if (this.residents.advisor && this.residents.advisor.phase === "riding") {
+      ctx.save();
+      ctx.globalAlpha = 0.96;
+      this.residents.drawAdvisor(ctx, this.tick, false, { x: cx, y: cageFloorY - 8 });
+      ctx.restore();
     }
     ctx.restore();
   }

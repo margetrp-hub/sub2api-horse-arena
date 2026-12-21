@@ -441,6 +441,9 @@ class BunkerGameApp {
         this.rankTab = "wonder";
         this.openPanel("ranking");
       },
+      onPokeAdvisor: () => {
+        this.sound.playClick();
+      },
       onGreetVip: (vipId, fromInvite, x, y) => {
         const isFavorite = Boolean(this.ranking?.favoriteVipId && this.ranking.favoriteVipId === vipId);
         if (isFavorite) this.sound.playEvolution();

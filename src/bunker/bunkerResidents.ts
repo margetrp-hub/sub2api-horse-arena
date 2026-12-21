@@ -45,7 +45,95 @@ export interface ActiveAiVip {
   phase: "arriving" | "visiting" | "leaving";
   stayTimer: number;
   bobPhase: number;
+  walkCycle: number;
+  patrolPause: number;
   fromInvite: boolean;
+}
+
+export interface AdvisorActor {
+  vip: AiVipState;
+  floorId: UndergroundFloorId;
+  targetFloorId: UndergroundFloorId;
+  x: number;
+  y: number;
+  targetX: number;
+  facing: 1 | -1;
+  speed: number;
+  phase: ResidentPhase;
+  pauseTimer: number;
+  walkCycle: number;
+  emoteTimer: number;
+  speechText: string;
+  speechTimer: number;
+  nextSpeechTimer: number;
+  quoteIndex: number;
+  patrolSteps: number;
+}
+
+interface ChibiMotion {
+  tilt: number;
+  scaleX: number;
+  scaleY: number;
+  hopY: number;
+}
+
+function computeChibiMotion(
+  moving: boolean,
+  walkCycle: number,
+  tick: number,
+  seed: number,
+  emoteTimer = 0,
+): ChibiMotion {
+  if (emoteTimer > 0) {
+    const p = 1 - Math.min(1, emoteTimer / 0.85);
+    const arc = Math.sin(p * Math.PI);
+    const stretch = Math.sin(p * Math.PI * 2) * 0.085;
+    return {
+      hopY: -arc * 20,
+      tilt: Math.sin(p * Math.PI * 3) * 0.14 * (1 - p * 0.35),
+      scaleX: 1 - stretch,
+      scaleY: 1 + stretch,
+    };
+  }
+
+  if (moving) {
+    const squash = Math.cos(walkCycle * 2);
+    return {
+      hopY: -Math.abs(Math.sin(walkCycle)) * 8.5,
+      tilt: Math.sin(walkCycle) * 0.082,
+      scaleX: 1 + squash * 0.058,
+      scaleY: 1 - squash * 0.058,
+    };
+  }
+
+  const br = Math.sin(tick * 3.5 + seed);
+  let scaleX = 1 - br * 0.025;
+  let scaleY = 1 + br * 0.036;
+  let tilt = Math.sin(tick * 2.1 + seed) * 0.044;
+  let hopY = 0;
+
+  const hopSlot = (tick + seed) % 3.6;
+  if (hopSlot < 0.52) {
+    const hp = hopSlot / 0.52;
+    hopY = -Math.abs(Math.sin(hp * Math.PI * 2)) * 9.5;
+    tilt += Math.sin(hp * Math.PI * 2) * 0.06;
+    const sq = Math.cos(hp * Math.PI * 4) * 0.045;
+    scaleX += sq;
+    scaleY -= sq;
+  }
+
+  return { hopY, tilt, scaleX, scaleY };
+}
+
+function drawFourPointStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.quadraticCurveTo(cx, cy, cx + r, cy);
+  ctx.quadraticCurveTo(cx, cy, cx, cy + r);
+  ctx.quadraticCurveTo(cx, cy, cx - r, cy);
+  ctx.quadraticCurveTo(cx, cy, cx, cy - r);
+  ctx.closePath();
+  ctx.fill();
 }
 
 interface BakedAtlasSet {
@@ -148,6 +236,7 @@ function buildAtlasSet(img: HTMLImageElement, cellH: number): BakedAtlasSet {
 export class BunkerResidentManager {
   readonly list: BunkerResident[] = [];
   activeVip: ActiveAiVip | null = null;
+  advisor: AdvisorActor | null = null;
   private crewSet: BakedAtlasSet | null = null;
   private vipSet: BakedAtlasSet | null = null;
 
@@ -222,6 +311,85 @@ export class BunkerResidentManager {
     });
   }
 
+  syncAdvisor(
+    vip: AiVipState | null,
+    unlockedFloors: UndergroundFloorId[],
+    floorBaselines: Record<UndergroundFloorId, number>,
+  ): void {
+    if (!vip) {
+      this.advisor = null;
+      return;
+    }
+    const valid: UndergroundFloorId[] = unlockedFloors.length > 0 ? unlockedFloors : ["b1"];
+    if (!this.advisor || this.advisor.vip.id !== vip.id) {
+      const startFloor = valid[0];
+      const startX = 672;
+      const firstTarget = pickRoomX(startX);
+      this.advisor = {
+        vip,
+        floorId: startFloor,
+        targetFloorId: startFloor,
+        x: startX,
+        y: floorBaselines[startFloor],
+        targetX: firstTarget,
+        facing: firstTarget >= startX ? 1 : -1,
+        speed: 68,
+        phase: "patrol",
+        pauseTimer: 0.65,
+        walkCycle: 0,
+        emoteTimer: 0.85,
+        speechText: vip.quote,
+        speechTimer: 3.2,
+        nextSpeechTimer: 11,
+        quoteIndex: 1,
+        patrolSteps: 0,
+      };
+      return;
+    }
+    this.advisor.vip = vip;
+    if (!valid.includes(this.advisor.floorId)) {
+      this.advisor.floorId = valid[0];
+      this.advisor.targetFloorId = valid[0];
+      this.advisor.y = floorBaselines[valid[0]];
+      this.advisor.phase = "patrol";
+    }
+  }
+
+  private pickAdvisorSpeech(adv: AdvisorActor): string {
+    const lines = [
+      adv.vip.bondQuote || adv.vip.quote,
+      adv.vip.quote,
+      `巡检 ${adv.floorId.toUpperCase()} 算力节点中`,
+      adv.vip.favDrink ? `特调「${adv.vip.favDrink}」满电开工` : adv.vip.advisorPassive,
+    ].filter(Boolean);
+    const line = lines[adv.quoteIndex % lines.length] ?? adv.vip.quote;
+    adv.quoteIndex += 1;
+    return line;
+  }
+
+  hitTestAdvisor(wx: number, wy: number): AdvisorActor | null {
+    const adv = this.advisor;
+    if (!adv || adv.phase === "riding") return null;
+    if (this.activeVip && this.activeVip.vip.id === adv.vip.id) return null;
+    if (Math.abs(wx - adv.x) <= 66 && wy >= adv.y - 165 && wy <= adv.y + 14) {
+      return adv;
+    }
+    return null;
+  }
+
+  pokeAdvisor(): string {
+    const adv = this.advisor;
+    if (!adv) return "";
+    adv.emoteTimer = 0.85;
+    adv.speechText = this.pickAdvisorSpeech(adv);
+    adv.speechTimer = 3.8;
+    adv.nextSpeechTimer = 12 + Math.random() * 5;
+    if (adv.phase === "patrol") {
+      adv.pauseTimer = Math.max(adv.pauseTimer, 0.95);
+    }
+    return adv.speechText;
+  }
+
   spawnAiVip(
     vip: AiVipState,
     floorId: UndergroundFloorId,
@@ -238,6 +406,8 @@ export class BunkerResidentManager {
       phase: "arriving",
       stayTimer: 26,
       bobPhase: 0,
+      walkCycle: 0,
+      patrolPause: 1.8,
       fromInvite,
     };
   }
@@ -267,7 +437,9 @@ export class BunkerResidentManager {
   ): { requestedFloor: UndergroundFloorId | null } {
     const valid = unlockedFloors.length > 0 ? unlockedFloors : (["b1"] as UndergroundFloorId[]);
     let requestedFloor: UndergroundFloorId | null = null;
-    const someoneUsingElevator = this.list.find((r) => r.phase === "riding" || r.phase === "waiting_elevator");
+    const someoneUsingElevator =
+      this.list.some((r) => r.phase === "riding" || r.phase === "waiting_elevator") ||
+      Boolean(this.advisor && (this.advisor.phase === "riding" || this.advisor.phase === "waiting_elevator"));
 
     for (const r of this.list) {
       if (r.phase === "patrol") {
@@ -341,6 +513,98 @@ export class BunkerResidentManager {
       }
     }
 
+    if (this.advisor) {
+      const adv = this.advisor;
+      if (adv.emoteTimer > 0) adv.emoteTimer = Math.max(0, adv.emoteTimer - dt);
+      if (adv.speechTimer > 0) {
+        adv.speechTimer -= dt;
+        if (adv.speechTimer <= 0) adv.speechText = "";
+      }
+      if (adv.nextSpeechTimer > 0) adv.nextSpeechTimer -= dt;
+
+      const crewUsingElevator = this.list.some((r) => r.phase === "riding" || r.phase === "waiting_elevator");
+      if (adv.phase === "patrol") {
+        if (adv.nextSpeechTimer <= 0 && !adv.speechText) {
+          adv.speechText = this.pickAdvisorSpeech(adv);
+          adv.speechTimer = 3.5;
+          adv.nextSpeechTimer = 12 + Math.random() * 6;
+          adv.emoteTimer = Math.max(adv.emoteTimer, 0.45);
+        }
+        if (adv.pauseTimer > 0) {
+          adv.pauseTimer -= dt;
+        } else {
+          const dx = adv.targetX - adv.x;
+          if (Math.abs(dx) < 5) {
+            adv.pauseTimer = 1.6 + Math.random() * 2.1;
+            adv.patrolSteps += 1;
+            const commuteChance = adv.floorId === "b1" ? 0.42 : 0.62;
+            if (valid.length > 1 && !crewUsingElevator && adv.patrolSteps >= 2 && Math.random() < commuteChance) {
+              const others = valid.filter((f) => f !== adv.floorId);
+              const dest =
+                adv.floorId !== "b1" && valid.includes("b1") && Math.random() < 0.65
+                  ? "b1"
+                  : others[Math.floor(Math.random() * others.length)];
+              if (dest) {
+                adv.targetFloorId = dest;
+                adv.phase = "to_elevator";
+                adv.targetX = ELEVATOR_DOOR_X;
+                adv.patrolSteps = 0;
+              }
+            } else {
+              adv.targetX = Math.max(ROOM_MIN_X, Math.min(ROOM_MAX_X, pickRoomX(adv.x)));
+            }
+          } else {
+            adv.facing = dx > 0 ? 1 : -1;
+            adv.x += Math.sign(dx) * Math.min(Math.abs(dx), adv.speed * dt);
+            adv.walkCycle += dt * 7.6;
+          }
+        }
+        adv.y = floorBaselines[adv.floorId];
+      } else if (adv.phase === "to_elevator") {
+        const dx = ELEVATOR_DOOR_X - adv.x;
+        if (Math.abs(dx) < 5) {
+          adv.x = ELEVATOR_DOOR_X;
+          adv.facing = -1;
+          adv.phase = "waiting_elevator";
+        } else {
+          adv.facing = dx > 0 ? 1 : -1;
+          adv.x += Math.sign(dx) * Math.min(Math.abs(dx), adv.speed * 1.15 * dt);
+          adv.walkCycle += dt * 8.2;
+        }
+      } else if (adv.phase === "waiting_elevator") {
+        const waitY = floorElevatorYs[adv.floorId];
+        if (!requestedFloor) requestedFloor = adv.floorId;
+        if (Math.abs(elevatorY - waitY) < 12) {
+          adv.phase = "riding";
+          adv.x = ELEVATOR_CAB_X;
+          adv.y = elevatorY + 78;
+        }
+      } else if (adv.phase === "riding") {
+        const destY = floorElevatorYs[adv.targetFloorId];
+        requestedFloor = adv.targetFloorId;
+        adv.x = ELEVATOR_CAB_X;
+        adv.y = elevatorY + 78;
+        if (Math.abs(elevatorY - destY) < 12) {
+          adv.floorId = adv.targetFloorId;
+          adv.y = floorBaselines[adv.floorId];
+          adv.x = ELEVATOR_DOOR_X;
+          adv.facing = 1;
+          adv.targetX = pickRoomX(ELEVATOR_DOOR_X);
+          adv.phase = "exiting";
+        }
+      } else if (adv.phase === "exiting") {
+        const dx = 378 - adv.x;
+        if (Math.abs(dx) < 5) {
+          adv.phase = "patrol";
+          adv.pauseTimer = 0.4;
+        } else {
+          adv.facing = 1;
+          adv.x += Math.min(dx, adv.speed * dt);
+          adv.walkCycle += dt * 7.6;
+        }
+      }
+    }
+
     if (this.activeVip) {
       const v = this.activeVip;
       v.bobPhase += dt * 4.4;
@@ -349,15 +613,30 @@ export class BunkerResidentManager {
         const dx = v.targetX - v.x;
         if (Math.abs(dx) < 5) {
           v.phase = "visiting";
+          v.patrolPause = 1.9 + Math.random() * 1.1;
+          v.targetX = pickRoomX(v.x);
         } else {
           v.facing = dx > 0 ? 1 : -1;
           v.x += Math.sign(dx) * Math.min(Math.abs(dx), 84 * dt);
+          v.walkCycle += dt * 8.2;
         }
       } else if (v.phase === "visiting") {
         v.stayTimer -= dt;
         if (v.stayTimer <= 0) {
           v.phase = "leaving";
           v.targetX = ELEVATOR_DOOR_X;
+        } else if (v.patrolPause > 0) {
+          v.patrolPause -= dt;
+        } else {
+          const dx = v.targetX - v.x;
+          if (Math.abs(dx) < 5) {
+            v.patrolPause = 2.0 + Math.random() * 1.8;
+            v.targetX = Math.max(ROOM_MIN_X + 30, Math.min(ROOM_MAX_X - 30, pickRoomX(v.x)));
+          } else {
+            v.facing = dx > 0 ? 1 : -1;
+            v.x += Math.sign(dx) * Math.min(Math.abs(dx), 64 * dt);
+            v.walkCycle += dt * 7.4;
+          }
         }
       } else if (v.phase === "leaving") {
         const dx = ELEVATOR_DOOR_X - v.x;
@@ -366,6 +645,7 @@ export class BunkerResidentManager {
         } else {
           v.facing = -1;
           v.x += Math.sign(dx) * Math.min(Math.abs(dx), 92 * dt);
+          v.walkCycle += dt * 8.6;
         }
       }
     }
@@ -388,8 +668,11 @@ export class BunkerResidentManager {
     breathY: number,
     bobY: number,
     onFloor: boolean,
+    tilt = 0,
+    scaleX = 1.0,
   ): void {
     const litImg = set.lit[mood];
+    const air = Math.min(1, Math.max(0, -bobY) / 22);
 
     if (onFloor) {
       // 1. Subtle floor specular reflection on polished oak / steel deck (instant UE5 grounding!)
@@ -397,35 +680,60 @@ export class BunkerResidentManager {
       ctx.beginPath();
       ctx.rect(-dw * 0.65, -2, dw * 1.3, 28);
       ctx.clip();
-      ctx.globalAlpha = mood === "cool" ? 0.16 : 0.11;
-      ctx.scale(flipX, -0.24);
+      ctx.globalAlpha = (mood === "cool" ? 0.16 : 0.11) * (1 - air * 0.45);
+      ctx.scale(flipX * scaleX, -0.24);
+      ctx.translate(0, -bobY * 0.45);
       ctx.drawImage(litImg, sx, sy, sw, sh, -dw * 0.5, -dh * footRatio, dw, dh);
       ctx.restore();
 
       // 2. TRUE silhouette-projected cast floor shadow (anchored directly beneath actual shoes/boots!)
+      const shScale = 1 - air * 0.22;
       ctx.save();
-      ctx.globalAlpha = 0.36;
+      ctx.globalAlpha = 0.36 * (1 - air * 0.36);
       ctx.filter = "blur(3px)";
-      ctx.transform(flipX * 1.04, 0, -0.16 * flipX, -0.18, 0, 1);
+      ctx.transform(flipX * 1.04 * shScale, 0, -0.16 * flipX, -0.18 * shScale, 0, 1);
       ctx.drawImage(set.shadow, sx, sy, sw, sh, -dw * 0.5, -dh * footRatio, dw, dh);
       ctx.restore();
 
-      // 3. Soft radial ambient-occlusion contact pool (zero harsh black saucer under raised walking stride!)
-      const ao = ctx.createRadialGradient(0, 0, 2, 0, 0, dw * 0.32);
-      ao.addColorStop(0, "rgba(5, 2, 0, 0.56)");
-      ao.addColorStop(0.55, "rgba(8, 4, 2, 0.22)");
+      // 3. Soft radial ambient-occlusion contact pool (contracts smoothly on jump/stride!)
+      const aoRx = dw * 0.32 * (1 - air * 0.24);
+      const ao = ctx.createRadialGradient(0, 0, 2, 0, 0, aoRx);
+      ao.addColorStop(0, `rgba(5, 2, 0, ${(0.56 * (1 - air * 0.32)).toFixed(3)})`);
+      ao.addColorStop(0.55, `rgba(8, 4, 2, ${(0.22 * (1 - air * 0.32)).toFixed(3)})`);
       ao.addColorStop(1, "rgba(8, 4, 2, 0)");
       ctx.fillStyle = ao;
       ctx.beginPath();
-      ctx.ellipse(0, 0, dw * 0.32, 6.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, aoRx, 6.5 * (1 - air * 0.2), 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 4. Room-mood multiply-lit 3A character sprite
+    // 4. Room-mood multiply-lit 3A character sprite with grounded foot pivot
     ctx.save();
-    ctx.scale(flipX, breathY);
     ctx.translate(0, bobY);
+    if (tilt !== 0) ctx.rotate(tilt);
+    ctx.scale(flipX * scaleX, breathY);
     ctx.drawImage(litImg, sx, sy, sw, sh, -dw * 0.5, -dh * footRatio, dw, dh);
+    ctx.restore();
+  }
+
+  private drawSparkleAura(
+    ctx: CanvasRenderingContext2D,
+    accentColor: string,
+    drawH: number,
+    tick: number,
+    seed: number,
+  ): void {
+    ctx.save();
+    for (let i = 0; i < 3; i += 1) {
+      const ang = tick * (1.4 + i * 0.35) + seed + i * 2.1;
+      const sx = Math.cos(ang) * (36 + i * 7);
+      const sy = -drawH * (0.28 + i * 0.22) + Math.sin(ang * 1.4) * 9;
+      const alpha = 0.28 + 0.45 * (0.5 + 0.5 * Math.sin(tick * 4.2 + i * 1.9 + seed));
+      const r = 3.2 + (i % 2) * 1.4;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = i === 1 ? "#fff1be" : accentColor;
+      drawFourPointStar(ctx, sx, sy, r);
+    }
     ctx.restore();
   }
 
@@ -494,8 +802,8 @@ export class BunkerResidentManager {
     const v = this.activeVip;
     if (!v || !this.vipSet) return;
 
-    const moving = v.phase !== "visiting";
-    const bob = moving ? -Math.abs(Math.sin(v.bobPhase)) * 1.4 : Math.sin(tick * 2.6) * 0.8;
+    const moving = v.phase !== "visiting" || v.patrolPause <= 0;
+    const motion = computeChibiMotion(moving, v.walkCycle, tick, v.vip.spriteIndex * 1.7);
     const sx = v.vip.spriteIndex * VIP_CELL_W;
     const mood = moodForFloor(v.floorId);
 
@@ -503,12 +811,13 @@ export class BunkerResidentManager {
     ctx.translate(v.x, v.y);
 
     // Pulsing VIP spotlight ring on floor (double golden halo when matched with player's top API model!)
+    const airRatio = Math.min(1, Math.max(0, -motion.hopY) / 22);
     const pulse = 0.35 + 0.25 * Math.sin(tick * 4.5);
     ctx.strokeStyle = isFavoriteModel ? "#ffd866" : v.vip.accentColor;
     ctx.globalAlpha = pulse;
     ctx.lineWidth = isFavoriteModel ? 2.8 : 2.2;
     ctx.beginPath();
-    ctx.ellipse(0, 1, 42, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 1, 42 * (1 - airRatio * 0.1), 10 * (1 - airRatio * 0.1), 0, 0, Math.PI * 2);
     ctx.stroke();
     if (isFavoriteModel) {
       ctx.strokeStyle = v.vip.accentColor;
@@ -520,7 +829,7 @@ export class BunkerResidentManager {
     }
     ctx.globalAlpha = 1;
 
-    const flipX: 1 | -1 = v.phase === "visiting" ? 1 : v.facing;
+    const flipX: 1 | -1 = v.facing;
     this.drawGroundedSprite(
       ctx,
       this.vipSet,
@@ -533,13 +842,17 @@ export class BunkerResidentManager {
       VIP_DRAW_H,
       VIP_FOOT_RATIO,
       flipX,
-      1.0,
-      bob,
+      motion.scaleY,
+      motion.hopY,
       true,
+      motion.tilt,
+      motion.scaleX,
     );
 
+    this.drawSparkleAura(ctx, isFavoriteModel ? "#ffd866" : v.vip.accentColor, VIP_DRAW_H, tick, v.vip.spriteIndex * 2.3);
+
     if (v.phase !== "leaving") {
-      const topY = -VIP_DRAW_H - 46 + Math.sin(tick * 3.2) * 2.5;
+      const topY = -VIP_DRAW_H - 46 + motion.hopY * 0.35 + Math.sin(tick * 3.2) * 2.2;
       const line1 = isFavoriteModel ? `主力模型共鸣  ${v.vip.name}` : `AI 天团来访  ${v.vip.name}`;
       const line2 = isFavoriteModel ? `点击接待 积分 +50% 双倍羁绊` : `点击接待领取奖励`;
       ctx.font = "600 12px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
@@ -570,55 +883,105 @@ export class BunkerResidentManager {
     ctx.restore();
   }
 
-  drawStandingAdvisor(ctx: CanvasRenderingContext2D, vip: AiVipState, baselineY: number, tick: number): void {
-    if (!this.vipSet) return;
-    const x = 672;
-    const y = baselineY;
-    const sx = vip.spriteIndex * VIP_CELL_W;
-    const bob = Math.sin(tick * 2.3) * 0.7;
+  drawAdvisor(
+    ctx: CanvasRenderingContext2D,
+    tick: number,
+    isFavoriteModel = false,
+    overridePos?: { x: number; y: number },
+  ): void {
+    const adv = this.advisor;
+    if (!adv || !this.vipSet) return;
+    if (!overridePos && this.activeVip && this.activeVip.vip.id === adv.vip.id) return;
+
+    const riding = Boolean(overridePos) || adv.phase === "riding";
+    const moving =
+      !riding &&
+      ((adv.phase === "patrol" && adv.pauseTimer <= 0) ||
+        adv.phase === "to_elevator" ||
+        adv.phase === "exiting");
+    const motion = computeChibiMotion(moving, adv.walkCycle, tick, adv.vip.spriteIndex * 1.9 + 0.7, adv.emoteTimer);
+    const scale = riding ? 0.74 : 0.94;
+    const dw = VIP_DRAW_W * scale;
+    const dh = VIP_DRAW_H * scale;
+    const sx = adv.vip.spriteIndex * VIP_CELL_W;
+    const mood = riding ? "warm" : moodForFloor(adv.floorId);
+    const px = overridePos ? overridePos.x : adv.x;
+    const py = overridePos ? overridePos.y : adv.y;
 
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(px, py);
 
-    // Subtle royal-gold advisor floor aura
-    ctx.strokeStyle = "rgba(245, 206, 125, 0.48)";
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.ellipse(0, 1, 38, 9, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    if (!riding) {
+      const airRatio = Math.min(1, Math.max(0, -motion.hopY) / 22);
+      const pulse = 0.42 + 0.18 * Math.sin(tick * 3.8);
+      ctx.strokeStyle = isFavoriteModel ? "#ffd866" : "rgba(245, 206, 125, 0.72)";
+      ctx.globalAlpha = pulse;
+      ctx.lineWidth = isFavoriteModel ? 2.2 : 1.8;
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 38 * (1 - airRatio * 0.12), 9 * (1 - airRatio * 0.12), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
 
     this.drawGroundedSprite(
       ctx,
       this.vipSet,
-      "warm",
+      mood,
       sx,
       0,
       VIP_CELL_W,
       VIP_CELL_H,
-      VIP_DRAW_W * 0.92,
-      VIP_DRAW_H * 0.92,
+      dw,
+      dh,
       VIP_FOOT_RATIO,
-      1,
-      1.0 + Math.sin(tick * 2.2) * 0.01,
-      bob,
-      true,
+      riding ? 1 : adv.facing,
+      motion.scaleY,
+      riding ? Math.sin(tick * 3.2) * 1.2 : motion.hopY,
+      !riding,
+      riding ? Math.sin(tick * 2.2) * 0.03 : motion.tilt,
+      motion.scaleX,
     );
 
-    const tag = `首席顾问 ${vip.name}`;
-    ctx.font = "600 11px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
-    const tw = ctx.measureText(tag).width + 16;
-    const ty = -VIP_DRAW_H * 0.92 - 20;
-    ctx.fillStyle = "rgba(28, 19, 12, 0.92)";
-    ctx.beginPath();
-    ctx.roundRect(-tw / 2, ty, tw, 19, 5);
-    ctx.fill();
-    ctx.strokeStyle = vip.accentColor;
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    ctx.fillStyle = "#ffe59c";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(tag, 0, ty + 10);
+    if (!riding) {
+      this.drawSparkleAura(ctx, adv.vip.accentColor, dh, tick, adv.vip.spriteIndex * 1.5 + 1.1);
+
+      const tag = `首席顾问 ${adv.vip.name}`;
+      ctx.font = "600 11px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+      const tw = ctx.measureText(tag).width + 16;
+      const ty = -dh - 20 + motion.hopY * 0.42;
+      ctx.fillStyle = "rgba(28, 19, 12, 0.92)";
+      ctx.beginPath();
+      ctx.roundRect(-tw / 2, ty, tw, 19, 5);
+      ctx.fill();
+      ctx.strokeStyle = adv.vip.accentColor;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.fillStyle = "#ffe59c";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, 0, ty + 10);
+
+      if (adv.speechText && adv.speechTimer > 0) {
+        const fade = Math.min(1, adv.speechTimer / 0.45);
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.font = "500 11px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+        const sw = Math.min(250, ctx.measureText(adv.speechText).width + 18);
+        const sy = ty - 25;
+        ctx.fillStyle = "rgba(32, 22, 15, 0.94)";
+        ctx.beginPath();
+        ctx.roundRect(-sw / 2, sy, sw, 20, 6);
+        ctx.fill();
+        ctx.strokeStyle = adv.vip.accentColor;
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+        ctx.fillStyle = "#fff1d0";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(adv.speechText, 0, sy + 10.5, sw - 12);
+        ctx.restore();
+      }
+    }
 
     ctx.restore();
   }
