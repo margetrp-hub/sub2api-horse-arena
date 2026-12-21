@@ -100,7 +100,7 @@ interface Particle {
   alpha: number;
   life: number;
   maxLife: number;
-  kind: "spark" | "steam" | "dust" | "bubble" | "sleep";
+  kind: "spark" | "diamond" | "steam" | "dust" | "bubble" | "sleep";
 }
 
 interface FloorMorphWave {
@@ -108,6 +108,25 @@ interface FloorMorphWave {
   progress: number;
   color: string;
 }
+
+interface ShockRing {
+  x: number;
+  y: number;
+  maxR: number;
+  progress: number;
+  color: string;
+  lineWidth: number;
+}
+
+interface LightBeam {
+  floorId: FloorId;
+  x: number;
+  w: number;
+  progress: number;
+  color: string;
+}
+
+export type CelebrateIntensity = "normal" | "dig" | "milestone" | "evolution";
 
 interface Floater {
   x: number;
@@ -256,7 +275,11 @@ export class BunkerCanvas {
   private elevatorWait = 1.6;
 
   private shakeMag = 0;
+  private zoomPunch = 0;
+  private zoomPunchVel = 0;
   private morphWaves: FloorMorphWave[] = [];
+  private shockRings: ShockRing[] = [];
+  private lightBeams: LightBeam[] = [];
   private seenVisualTiers = new Map<FloorId, VisualTier>();
   private passiveTickAt = 3.2;
 
@@ -475,17 +498,67 @@ export class BunkerCanvas {
     this.clampCamera();
   }
 
-  celebrateFloor(floorId: FloorId, text: string, color = "#ffd966"): void {
+  getFloorScreenCenter(floorId: FloorId): { x: number; y: number } | null {
+    const r = FLOOR_RECTS[floorId];
+    if (!r) return null;
+    const t = this.getTransform();
+    return {
+      x: t.offsetX + (r.x + r.w * 0.5) * t.scale,
+      y: t.offsetY + (r.y + r.h * 0.48) * t.scale,
+    };
+  }
+
+  celebrateFloor(floorId: FloorId, text: string, color = "#ffd966", intensity: CelebrateIntensity = "normal"): void {
     const r = FLOOR_RECTS[floorId];
     const cx = r.x + r.w * 0.5;
     const cy = r.y + r.h * 0.5;
-    this.spawnBurst(cx, cy, color, 34);
-    this.floaters.push({ x: cx, y: cy - 16, vy: -38, text, color, life: 1.95, maxLife: 1.95 });
+    const isMajor = intensity !== "normal";
+    this.spawnBurst(cx, cy, color, isMajor ? 46 : 26);
+    this.spawnDiamondGlints(r.x + r.w * 0.14, r.x + r.w * 0.86, r.y + r.h * 0.72, color, isMajor ? 22 : 11);
+    this.floaters.push({ x: cx, y: cy - 18, vy: -36, text, color, life: isMajor ? 2.25 : 1.95, maxLife: isMajor ? 2.25 : 1.95 });
     this.elevatorTargetY = r.elevatorY;
     this.elevatorWait = 3.2;
-    this.shakeMag = Math.max(this.shakeMag, 3.6);
+    this.shakeMag = Math.max(this.shakeMag, isMajor ? 5.0 : 2.8);
+    this.zoomPunchVel = Math.max(this.zoomPunchVel, isMajor ? 0.34 : 0.16);
+
+    // Expanding shockwave ring(s)
+    this.shockRings.push({ x: cx, y: cy, maxR: isMajor ? 340 : 210, progress: 0, color, lineWidth: isMajor ? 4.5 : 3 });
+    if (isMajor) {
+      this.shockRings.push({ x: cx, y: cy, maxR: 255, progress: -0.14, color: "#fff2c6", lineWidth: 2.5 });
+    }
+
+    // Rising architectural light pillars across the floor bays
+    const beamCount = isMajor ? 5 : 3;
+    for (let i = 0; i < beamCount; i += 1) {
+      const ratio = (i + 0.5) / beamCount;
+      this.lightBeams.push({
+        floorId,
+        x: r.x + r.w * (0.1 + ratio * 0.8),
+        w: isMajor ? 74 : 52,
+        progress: -i * 0.055,
+        color: i % 2 === 1 && intensity === "evolution" ? "#7eeeff" : color,
+      });
+    }
+
     if (floorId !== "surface") {
       this.triggerFloorMorph(floorId, color);
+    }
+  }
+
+  private spawnDiamondGlints(minX: number, maxX: number, baseY: number, color: string, count: number): void {
+    for (let i = 0; i < count; i += 1) {
+      this.particles.push({
+        x: minX + Math.random() * (maxX - minX),
+        y: baseY + (Math.random() - 0.5) * 68,
+        vx: (Math.random() - 0.5) * 32,
+        vy: -55 - Math.random() * 85,
+        r: 4 + Math.random() * 4.5,
+        color: i % 3 === 0 ? "#fff6d6" : color,
+        alpha: 0.96,
+        life: 0.85 + Math.random() * 0.55,
+        maxLife: 1.4,
+        kind: "diamond",
+      });
     }
   }
 
@@ -626,7 +699,7 @@ export class BunkerCanvas {
     const cssH = this.canvas.height / dpr;
     // Frame active bunker edge-to-edge (SHAFT_X..ROOM_X+ROOM_W = 1260w) so embedded iframes & laptops feel big & crisp!
     const baseScale = cssW < 760 ? Math.max(cssW / 700, 0.56) : cssW / 1284;
-    const scale = baseScale * this.zoom;
+    const scale = baseScale * (this.zoom + this.zoomPunch);
     const offsetX = cssW / 2 - this.camX * scale;
     const offsetY = cssH / 2 - this.camY * scale;
     return { scale, offsetX, offsetY, cssW, cssH };
@@ -872,18 +945,39 @@ export class BunkerCanvas {
       this.elevatorBounceVel = 0;
     }
 
-    // Micro camera shake decay
+    // Micro camera shake decay & damped spring zoom punch
     if (this.shakeMag > 0.04) {
       this.shakeMag *= Math.exp(-9.5 * dt);
     } else {
       this.shakeMag = 0;
     }
+    if (Math.abs(this.zoomPunch) > 0.0004 || Math.abs(this.zoomPunchVel) > 0.0008) {
+      const springAcc = -this.zoomPunch * 115 - this.zoomPunchVel * 14;
+      this.zoomPunchVel += springAcc * dt;
+      this.zoomPunch += this.zoomPunchVel * dt;
+      if (Math.abs(this.zoomPunch) > 0.045) this.zoomPunch = Math.sign(this.zoomPunch) * 0.045;
+    } else {
+      this.zoomPunch = 0;
+      this.zoomPunchVel = 0;
+    }
 
-    // Floor evolution / celebration golden shockwaves
+    // Floor evolution / celebration golden shockwaves, shock rings & light beams
     for (let i = this.morphWaves.length - 1; i >= 0; i -= 1) {
       this.morphWaves[i].progress += dt * 1.15;
       if (this.morphWaves[i].progress >= 1.1) {
         this.morphWaves.splice(i, 1);
+      }
+    }
+    for (let i = this.shockRings.length - 1; i >= 0; i -= 1) {
+      this.shockRings[i].progress += dt * 1.45;
+      if (this.shockRings[i].progress >= 1.05) {
+        this.shockRings.splice(i, 1);
+      }
+    }
+    for (let i = this.lightBeams.length - 1; i >= 0; i -= 1) {
+      this.lightBeams[i].progress += dt * 1.25;
+      if (this.lightBeams[i].progress >= 1.05) {
+        this.lightBeams.splice(i, 1);
       }
     }
 
@@ -1025,7 +1119,14 @@ export class BunkerCanvas {
         if (p.x < ROOM_X) p.x = ROOM_X + ROOM_W;
         if (p.x > ROOM_X + ROOM_W) p.x = ROOM_X;
       } else {
-        if (p.kind === "spark") p.vy += 175 * dt;
+        if (p.kind === "spark") {
+          p.vx *= Math.exp(-1.6 * dt);
+          p.vy += 175 * dt;
+        }
+        if (p.kind === "diamond") {
+          p.vx *= Math.exp(-1.2 * dt);
+          p.vy *= Math.exp(-0.9 * dt);
+        }
         if (p.kind === "steam") p.r += 4.5 * dt;
         if (p.kind === "bubble") p.x += Math.sin(this.tick * 6 + i) * 7 * dt;
         p.life -= dt;
@@ -1924,9 +2025,30 @@ export class BunkerCanvas {
     const isHovered = this.hoveredFloor === floor.id;
 
     if (isSelected || isHovered) {
-      ctx.strokeStyle = isSelected ? "#f5ce7d" : "rgba(245, 206, 125, 0.52)";
-      ctx.lineWidth = isSelected ? 2.6 : 1.5;
+      const pulse = 0.72 + Math.sin(this.tick * 3.8) * 0.28;
+      ctx.save();
+      ctx.strokeStyle = isSelected
+        ? `rgba(248, 212, 132, ${(0.55 + pulse * 0.35).toFixed(2)})`
+        : "rgba(245, 206, 125, 0.34)";
+      ctx.lineWidth = isSelected ? 1.6 : 1.1;
       ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+
+      // Architectural brass corner brackets (zero visual clutter, tactile 3A lock-on)
+      const bl = isSelected ? 22 : 14;
+      ctx.strokeStyle = isSelected ? "#ffe6a3" : "rgba(245, 206, 125, 0.78)";
+      ctx.lineWidth = isSelected ? 3 : 2;
+      ctx.lineCap = "square";
+      const x1 = r.x + 3;
+      const y1 = r.y + 3;
+      const x2 = r.x + r.w - 3;
+      const y2 = r.y + r.h - 3;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 + bl); ctx.lineTo(x1, y1); ctx.lineTo(x1 + bl, y1);
+      ctx.moveTo(x2 - bl, y1); ctx.lineTo(x2, y1); ctx.lineTo(x2, y1 + bl);
+      ctx.moveTo(x1, y2 - bl); ctx.lineTo(x1, y2); ctx.lineTo(x1 + bl, y2);
+      ctx.moveTo(x2 - bl, y2); ctx.lineTo(x2, y2); ctx.lineTo(x2, y2 - bl);
+      ctx.stroke();
+      ctx.restore();
     }
 
     const t = this.getTransform();
@@ -2102,9 +2224,28 @@ export class BunkerCanvas {
   }
 
   private drawFloorMorphWaves(ctx: CanvasRenderingContext2D): void {
-    if (this.morphWaves.length === 0) return;
+    if (this.morphWaves.length === 0 && this.shockRings.length === 0 && this.lightBeams.length === 0) return;
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
+
+    // 1. Rising vertical volumetric architectural construction pillars
+    for (const beam of this.lightBeams) {
+      if (beam.progress < 0) continue;
+      const r = FLOOR_RECTS[beam.floorId];
+      const p = Math.min(1, beam.progress);
+      const alpha = Math.sin(p * Math.PI) * 0.36;
+      if (alpha <= 0.01) continue;
+      const riseH = r.h * Math.min(1, p * 1.65);
+      const g = ctx.createLinearGradient(0, r.y + r.h, 0, r.y + r.h - riseH);
+      const rgb = beam.color === "#7eeeff" || beam.color === "#5ce6ff" ? "118, 238, 255" : "255, 222, 134";
+      g.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+      g.addColorStop(0.6, `rgba(${rgb}, ${(alpha * 0.45).toFixed(3)})`);
+      g.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(beam.x - beam.w * 0.5, r.y + r.h - riseH, beam.w, riseH);
+    }
+
+    // 2. Diagonal golden/cyan morph sweep waves
     for (const wave of this.morphWaves) {
       const r = FLOOR_RECTS[wave.floorId];
       const p = wave.progress;
@@ -2135,6 +2276,23 @@ export class BunkerCanvas {
       ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
       ctx.restore();
     }
+
+    // 3. Expanding radial shockwave rings
+    for (const ring of this.shockRings) {
+      if (ring.progress < 0) continue;
+      const p = Math.min(1, ring.progress);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const rad = 18 + eased * ring.maxR;
+      const alpha = (1 - p) * 0.72;
+      if (alpha <= 0.01) continue;
+      ctx.strokeStyle = ring.color;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = Math.max(1, ring.lineWidth * (1 - p * 0.65));
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 
@@ -2234,6 +2392,16 @@ export class BunkerCanvas {
         ctx.beginPath();
         ctx.arc(p.x - p.r * 0.3, p.y - p.r * 0.3, p.r * 0.28, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === "diamond") {
+        const s = p.r * (0.65 + ratio * 0.45);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - s);
+        ctx.lineTo(p.x + s * 0.55, p.y);
+        ctx.lineTo(p.x, p.y + s);
+        ctx.lineTo(p.x - s * 0.55, p.y);
+        ctx.closePath();
+        ctx.fill();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();
@@ -2288,15 +2456,42 @@ export class BunkerCanvas {
     ctx.save();
     for (const f of this.floaters) {
       const ratio = Math.max(0, Math.min(1, f.life / f.maxLife));
-      ctx.globalAlpha = f.subtle ? ratio * 0.78 : ratio;
-      ctx.font = f.subtle
-        ? "600 13px 'PingFang SC', 'Microsoft YaHei UI', sans-serif"
-        : "600 17px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#1c120a";
-      ctx.fillText(f.text, f.x + 1.4, f.y + 1.4);
-      ctx.fillStyle = f.color;
-      ctx.fillText(f.text, f.x, f.y);
+      const age = f.maxLife - f.life;
+      if (f.subtle) {
+        ctx.globalAlpha = ratio * 0.78;
+        ctx.font = "600 13px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#1c120a";
+        ctx.fillText(f.text, f.x + 1.2, f.y + 1.2);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y);
+      } else {
+        // Spring pop-in scale + obsidian-brass pill backing for crisp 3A readability
+        const popT = Math.min(1, age / 0.18);
+        const popScale = popT < 0.65 ? 0.68 + (popT / 0.65) * 0.44 : 1.12 - ((popT - 0.65) / 0.35) * 0.12;
+        const fade = ratio < 0.28 ? ratio / 0.28 : 1;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(f.x, f.y);
+        ctx.scale(popScale, popScale);
+        ctx.font = "600 15px 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+        const tw = ctx.measureText(f.text).width;
+        const pw = tw + 24;
+        const ph = 30;
+        ctx.fillStyle = "rgba(24, 16, 11, 0.92)";
+        ctx.beginPath();
+        ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 999);
+        ctx.fill();
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, 0, 0.5);
+        ctx.restore();
+      }
     }
     ctx.restore();
   }

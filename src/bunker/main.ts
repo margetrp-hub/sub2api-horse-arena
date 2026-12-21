@@ -6,6 +6,12 @@ import {
   getVisualTierLabel,
 } from "./BunkerCanvas";
 import { OVERCLOCK_TIERS, buildStationMilestones, computeOverclock } from "./catalog";
+import {
+  installButtonRippleSystem,
+  showEvolutionRibbon,
+  spawnFloatingDelta,
+  spawnFlyingOrbs,
+} from "./fxOverlay";
 import { BunkerGatewayClient } from "./gatewayClient";
 import { uiIcon } from "./icons";
 import {
@@ -148,8 +154,16 @@ class BunkerGameApp {
   private loadError = "";
 
   private gachaSpinning = false;
+  private gachaJustRolled = false;
   private lastGachaRewards: GachaRewardItem[] = [];
   private toastTimer = 0;
+  private toastLeaveTimer = 0;
+  private closeModalTimer = 0;
+  private closeInspectorTimer = 0;
+  private lastFlashKey = "";
+  private flashClearTimer = 0;
+  private justEvolvedTier = false;
+  private lastPaneKey = "";
   private tutorialStep = -1;
   private visitingNeighbor: NeighborBunkerSnapshot | null = null;
   private alchemyParams = { temp: "balanced", context: "128k", batch: "steady" };
@@ -159,10 +173,65 @@ class BunkerGameApp {
   constructor(private readonly root: HTMLElement) {
     this.mountShell();
     installCraftSpotlightTracker(this.root);
+    installButtonRippleSystem(this.root);
     this.initCanvas();
     this.bindEvents();
     this.installDebugHook();
     void this.bootstrap();
+  }
+
+  private captureAnchorPoint(el?: HTMLElement | null): { x: number; y: number } | null {
+    if (!el) return null;
+    const vp = this.root.querySelector<HTMLElement>(".bunker-viewport") ?? this.root;
+    const vpRect = vp.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) return null;
+    return {
+      x: r.left - vpRect.left + r.width * 0.5,
+      y: r.top - vpRect.top,
+    };
+  }
+
+  private triggerRowFlash(key: string): void {
+    this.lastFlashKey = key;
+    if (this.flashClearTimer) window.clearTimeout(this.flashClearTimer);
+    this.flashClearTimer = window.setTimeout(() => {
+      this.lastFlashKey = "";
+      this.justEvolvedTier = false;
+      this.root.querySelectorAll(".is-just-upgraded").forEach((n) => n.classList.remove("is-just-upgraded"));
+      this.root.querySelectorAll(".is-just-reached").forEach((n) => n.classList.remove("is-just-reached"));
+    }, 920);
+  }
+
+  private pulseInspectorFlash(): void {
+    const el = this.root.querySelector<HTMLElement>("[data-floor-inspector]");
+    if (!el || el.hidden) return;
+    el.classList.remove("is-just-upgraded");
+    void el.offsetWidth;
+    el.classList.add("is-just-upgraded");
+    window.setTimeout(() => el.classList.remove("is-just-upgraded"), 740);
+  }
+
+  private closeInspector(immediate = false): void {
+    const el = this.root.querySelector<HTMLElement>("[data-floor-inspector]");
+    this.selectedFloor = null;
+    this.canvas.setSelectedFloor(null);
+    if (!el || el.hidden) return;
+    if (this.closeInspectorTimer) {
+      window.clearTimeout(this.closeInspectorTimer);
+      this.closeInspectorTimer = 0;
+    }
+    if (immediate) {
+      el.classList.remove("is-closing");
+      el.hidden = true;
+      return;
+    }
+    el.classList.add("is-closing");
+    this.closeInspectorTimer = window.setTimeout(() => {
+      el.hidden = true;
+      el.classList.remove("is-closing");
+      this.closeInspectorTimer = 0;
+    }, 155);
   }
 
   private mountShell(): void {
@@ -391,9 +460,10 @@ class BunkerGameApp {
       });
     });
 
-    this.root.querySelector("[data-collect-idle]")?.addEventListener("click", () => {
+    this.root.querySelector<HTMLButtonElement>("[data-collect-idle]")?.addEventListener("click", (e) => {
       if (this.busyAction) return;
       this.busyAction = true;
+      const origin = this.captureAnchorPoint(e.currentTarget as HTMLElement);
       void this.gateway
         .collectIdle()
         .then((res) => {
@@ -402,7 +472,19 @@ class BunkerGameApp {
           this.updateHud();
           if (res.collected > 0) {
             this.sound.playUpgrade();
-            this.canvas.celebrateFloor("b2", `${res.critical ? "超级暴击 x2 " : "收取离线产出 "}+${res.collected}`, res.critical ? "#ffd866" : "#57d68d");
+            this.canvas.celebrateFloor(
+              "b2",
+              `${res.critical ? "超级暴击 x2 " : "收取离线产出 "}+${res.collected}`,
+              res.critical ? "#ffd866" : "#57d68d",
+              res.critical ? "milestone" : "normal",
+            );
+            spawnFloatingDelta(
+              this.root,
+              origin,
+              `${res.critical ? "暴击 x2 " : ""}+${res.collected} 积分`,
+              res.critical ? "gold" : "ok",
+            );
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", res.critical ? 10 : 7, res.critical ? "gold" : "ok");
             this.showToast(`${res.critical ? "触发超频暴击 x2，双倍" : "已"}收取离线产出 ${res.collected} 积分（+20 赛季经验）`);
             if (this.tutorialStep === 1) {
               this.tutorialStep = 2;
@@ -421,8 +503,8 @@ class BunkerGameApp {
       this.startTutorial(0);
     });
 
-    this.root.querySelector<HTMLButtonElement>("[data-stress-btn]")?.addEventListener("click", () => {
-      void this.handleStartStressTest();
+    this.root.querySelector<HTMLButtonElement>("[data-stress-btn]")?.addEventListener("click", (e) => {
+      void this.handleStartStressTest(e.currentTarget as HTMLElement);
     });
 
     this.root.querySelector<HTMLButtonElement>("[data-toggle-fullscreen]")?.addEventListener("click", () => {
@@ -470,9 +552,7 @@ class BunkerGameApp {
           return;
         }
         this.closePanel();
-        this.selectedFloor = null;
-        this.canvas.setSelectedFloor(null);
-        this.renderInspector();
+        this.closeInspector();
       }
     });
   }
@@ -624,9 +704,10 @@ class BunkerGameApp {
     );
   }
 
-  private async handleStartStressTest(): Promise<void> {
+  private async handleStartStressTest(anchorEl?: HTMLElement | null): Promise<void> {
     if (this.busyAction) return;
     this.busyAction = true;
+    const origin = this.captureAnchorPoint(anchorEl);
     try {
       const res = await this.gateway.startStressTest();
       this.appData = res.data;
@@ -636,8 +717,12 @@ class BunkerGameApp {
       if (res.ok) {
         this.sound.playFever();
         this.canvas.triggerCrisisSurge();
+        spawnFloatingDelta(this.root, origin, "2x Fever 超频启动", "gold");
+        spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 8, "gold");
+        showEvolutionRibbon(this.root, "压力测试", "全堡 2x Fever 暴走启动", "全堡产速与随机事件双倍 10 分钟", "gold");
+      } else {
+        this.showToast(res.message);
       }
-      this.showToast(res.message);
     } finally {
       this.busyAction = false;
     }
@@ -809,6 +894,11 @@ class BunkerGameApp {
       return;
     }
 
+    if (this.closeInspectorTimer) {
+      window.clearTimeout(this.closeInspectorTimer);
+      this.closeInspectorTimer = 0;
+    }
+    el.classList.remove("is-closing");
     el.hidden = false;
     const pts = this.appData.points;
     const canUnlock = !floor.unlocked && pts >= floor.discountedUnlockCost && !this.busyAction;
@@ -846,9 +936,9 @@ class BunkerGameApp {
     const tierTrackHtml =
       floor.id !== "surface"
         ? `<div class="tier-track">
-            <span class="tier-step ${visualTier >= 1 ? "is-reached" : ""}">T1 初创</span>
-            <span class="tier-step ${visualTier >= 2 ? "is-reached" : ""}">T2 进阶</span>
-            <span class="tier-step ${visualTier >= 3 ? "is-reached" : ""}">T3 殿堂</span>
+            <span class="tier-step ${visualTier >= 1 ? "is-reached" : ""}${this.justEvolvedTier && visualTier === 1 ? " is-just-reached" : ""}">T1 初创</span>
+            <span class="tier-step ${visualTier >= 2 ? "is-reached" : ""}${this.justEvolvedTier && visualTier === 2 ? " is-just-reached" : ""}">T2 进阶</span>
+            <span class="tier-step ${visualTier >= 3 ? "is-reached" : ""}${this.justEvolvedTier && visualTier === 3 ? " is-just-reached" : ""}">T3 殿堂</span>
           </div>`
         : "";
 
@@ -910,15 +1000,27 @@ class BunkerGameApp {
     `;
 
     el.querySelector("[data-close-inspector]")?.addEventListener("click", () => {
-      this.selectedFloor = null;
-      this.canvas.setSelectedFloor(null);
-      this.renderInspector();
+      this.sound.playClick();
+      this.closeInspector();
     });
-    el.querySelector("[data-insp-all]")?.addEventListener("click", () => this.openPanel("build"));
-    el.querySelector("[data-insp-crew]")?.addEventListener("click", () => this.openPanel("crew"));
-    el.querySelector("[data-insp-gacha]")?.addEventListener("click", () => this.openPanel("gacha"));
-    el.querySelector("[data-do-unlock]")?.addEventListener("click", () => void this.handleUnlock(floor.id));
-    el.querySelector("[data-do-upgrade]")?.addEventListener("click", () => void this.handleUpgrade(floor.id));
+    el.querySelector("[data-insp-all]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      this.openPanel("build");
+    });
+    el.querySelector("[data-insp-crew]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      this.openPanel("crew");
+    });
+    el.querySelector("[data-insp-gacha]")?.addEventListener("click", () => {
+      this.sound.playClick();
+      this.openPanel("gacha");
+    });
+    el.querySelector<HTMLElement>("[data-do-unlock]")?.addEventListener("click", (e) => {
+      void this.handleUnlock(floor.id, e.currentTarget as HTMLElement);
+    });
+    el.querySelector<HTMLElement>("[data-do-upgrade]")?.addEventListener("click", (e) => {
+      void this.handleUpgrade(floor.id, e.currentTarget as HTMLElement);
+    });
     el.querySelectorAll<HTMLSelectElement>("[data-insp-chip]").forEach((sel) => {
       sel.addEventListener("change", () => {
         const [fid, idxStr] = sel.dataset.inspChip!.split(":");
@@ -933,12 +1035,18 @@ class BunkerGameApp {
     });
   }
 
-  private async handleUnlock(floorId: FloorId): Promise<void> {
+  private async handleUnlock(floorId: FloorId, anchorEl?: HTMLElement | null): Promise<void> {
     if (this.busyAction) return;
     this.busyAction = true;
+    const origin = this.captureAnchorPoint(anchorEl);
     try {
       const res = await this.gateway.unlockFloor(floorId);
       this.appData = res.data;
+      this.busyAction = false;
+      const nextFloor = this.appData.bunker.floors.find((f) => f.id === floorId);
+      if (res.ok) {
+        this.triggerRowFlash(`floor:${floorId}`);
+      }
       this.syncCanvas();
       this.updateHud();
       this.renderInspector();
@@ -946,59 +1054,143 @@ class BunkerGameApp {
       if (res.ok) {
         this.sound.playDig();
         this.canvas.focusFloor(floorId);
-        this.canvas.celebrateFloor(floorId, `${floorId.toUpperCase()} 开挖完成`, "#ffd866");
+        this.canvas.celebrateFloor(floorId, `${floorId.toUpperCase()} 开挖完成`, "#ffd866", "dig");
+        this.pulseInspectorFlash();
+        const fxPt = origin ?? this.canvas.getFloorScreenCenter(floorId);
+        const yGain = nextFloor?.effectiveYield ?? nextFloor?.yieldPerLevel ?? 0;
+        spawnFloatingDelta(this.root, fxPt, `掘通 ${nextFloor?.code ?? floorId.toUpperCase()}  +${yGain}/时`, "gold");
+        spawnFlyingOrbs(this.root, fxPt, "[data-stat-yield]", 7, "gold");
+        showEvolutionRibbon(
+          this.root,
+          "新层掘通",
+          `${nextFloor?.code ?? floorId.toUpperCase()} ${nextFloor?.name ?? ""}`.trim(),
+          yGain > 0 ? `时产新增 +${yGain}/时` : "",
+          "gold",
+        );
+      } else {
+        this.showToast(res.message);
       }
-      this.showToast(res.message);
     } finally {
-      this.busyAction = false;
-      this.renderInspector();
-      if (this.activePanel === "build") this.renderPanel();
+      if (this.busyAction) {
+        this.busyAction = false;
+        this.renderInspector();
+        if (this.activePanel === "build") this.renderPanel();
+      }
     }
   }
 
-  private async handleUpgrade(floorId: FloorId): Promise<void> {
+  private async handleUpgrade(floorId: FloorId, anchorEl?: HTMLElement | null): Promise<void> {
     if (this.busyAction) return;
     this.busyAction = true;
+    const origin = this.captureAnchorPoint(anchorEl);
     const prevFloor = this.appData?.bunker.floors.find((f) => f.id === floorId);
+    const prevLevel = prevFloor?.level ?? 1;
+    const prevYield = prevFloor?.effectiveYield ?? 0;
     const prevTier = prevFloor ? getFloorVisualTier(floorId, prevFloor.level) : 1;
     try {
       const res = await this.gateway.upgradeFloor(floorId);
       this.appData = res.data;
+      this.busyAction = false;
       const nextFloor = this.appData.bunker.floors.find((f) => f.id === floorId);
+      const nextLevel = nextFloor?.level ?? prevLevel + 1;
+      const nextYield = nextFloor?.effectiveYield ?? prevYield;
+      const yieldDelta = Math.max(0, nextYield - prevYield);
       const nextTier = nextFloor ? getFloorVisualTier(floorId, nextFloor.level) : prevTier;
       const evolved = nextTier > prevTier;
+      const hitMilestone = Boolean(res.hitMilestone);
+      if (res.ok) {
+        this.justEvolvedTier = evolved;
+        this.triggerRowFlash(`floor:${floorId}`);
+      }
       this.syncCanvas();
       this.updateHud();
       this.renderInspector();
       if (this.activePanel === "build") this.renderPanel();
       if (res.ok) {
-        this.sound.playUpgrade();
+        if (evolved || hitMilestone) this.sound.playEvolution();
+        else this.sound.playUpgrade();
         const label = evolved
           ? `建筑进化 ${getVisualTierLabel(nextTier)}`
-          : res.hitMilestone
+          : hitMilestone
             ? "质变产速跃迁"
-            : "升级成功";
-        this.canvas.celebrateFloor(floorId, label, evolved || res.hitMilestone ? "#ffd866" : "#5ce6ff");
+            : `Lv.${nextLevel} 升级完成`;
+        const intensity = evolved ? "evolution" : hitMilestone ? "milestone" : "normal";
+        this.canvas.celebrateFloor(floorId, label, evolved || hitMilestone ? "#ffd866" : "#5ce6ff", intensity);
+        this.pulseInspectorFlash();
+        const fxPt = origin ?? this.canvas.getFloorScreenCenter(floorId);
+        const fxTone = evolved || hitMilestone ? "gold" : "cyan";
+        const deltaText = `Lv.${prevLevel} -> Lv.${nextLevel}${yieldDelta > 0 ? `  +${yieldDelta}/时` : ""}`;
+        spawnFloatingDelta(this.root, fxPt, deltaText, fxTone);
+        spawnFlyingOrbs(this.root, fxPt, "[data-stat-yield]", evolved || hitMilestone ? 9 : 5, fxTone);
+        let showedRibbon = false;
+        if (evolved) {
+          showedRibbon = true;
+          showEvolutionRibbon(
+            this.root,
+            `${nextFloor?.code ?? floorId.toUpperCase()} 建筑进化`,
+            `${getVisualTierLabel(nextTier)} 实景解锁`,
+            yieldDelta > 0 ? `时产 +${yieldDelta}/时` : `Lv.${nextLevel}`,
+            "gold",
+          );
+        } else if (hitMilestone) {
+          showedRibbon = true;
+          showEvolutionRibbon(
+            this.root,
+            `${nextFloor?.code ?? floorId.toUpperCase()} 质变跃迁`,
+            `Lv.${nextLevel} 产速 x${nextFloor?.milestoneMult ?? 2}`,
+            `当前时产 +${nextYield}/时`,
+            "cyan",
+          );
+        }
+        if (!showedRibbon) this.showToast(res.message);
+      } else {
+        this.showToast(res.message);
       }
-      this.showToast(evolved ? `${res.message}，解锁全新 ${getVisualTierLabel(nextTier)} 建筑实景` : res.message);
     } finally {
-      this.busyAction = false;
-      this.renderInspector();
-      if (this.activePanel === "build") this.renderPanel();
+      if (this.busyAction) {
+        this.busyAction = false;
+        this.renderInspector();
+        if (this.activePanel === "build") this.renderPanel();
+      }
     }
   }
 
   private openPanel(panel: ActivePanel): void {
+    if (this.closeModalTimer) {
+      window.clearTimeout(this.closeModalTimer);
+      this.closeModalTimer = 0;
+    }
+    const backdrop = this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!;
+    backdrop.classList.remove("is-closing");
     this.activePanel = panel;
-    this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!.hidden = panel === "none";
+    backdrop.hidden = panel === "none";
     this.renderPanel();
     this.updateHud();
   }
 
   private closePanel(): void {
+    const backdrop = this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!;
+    if (this.activePanel === "none" && backdrop.hidden) return;
     this.activePanel = "none";
-    this.root.querySelector<HTMLElement>("[data-modal-backdrop]")!.hidden = true;
+    this.lastPaneKey = "";
     this.updateHud();
+    if (backdrop.hidden) return;
+    backdrop.classList.add("is-closing");
+    if (this.closeModalTimer) window.clearTimeout(this.closeModalTimer);
+    this.closeModalTimer = window.setTimeout(() => {
+      backdrop.hidden = true;
+      backdrop.classList.remove("is-closing");
+      this.closeModalTimer = 0;
+    }, 160);
+  }
+
+  private currentPaneKey(): string {
+    if (this.activePanel === "build") return `build:${this.buildTab}`;
+    if (this.activePanel === "crew") return `crew:${this.crewTab}`;
+    if (this.activePanel === "ranking") return `ranking:${this.rankTab}`;
+    if (this.activePanel === "quests") return `quests:${this.questTab}`;
+    if (this.activePanel === "codex") return `codex:${this.codexTab}`;
+    return this.activePanel;
   }
 
   private renderPanel(): void {
@@ -1006,6 +1198,10 @@ class BunkerGameApp {
     const bodyEl = this.root.querySelector<HTMLElement>("[data-modal-body]")!;
     const data = this.appData;
     if (!data) return;
+
+    const paneKey = this.currentPaneKey();
+    const paneChanged = paneKey !== this.lastPaneKey;
+    const prevScroll = paneChanged ? 0 : bodyEl.scrollTop;
 
     if (this.activePanel === "build") {
       this.renderBuildPanel(titleEl, bodyEl, data);
@@ -1020,6 +1216,17 @@ class BunkerGameApp {
     } else if (this.activePanel === "codex") {
       this.renderCodexPanel(titleEl, bodyEl, data);
     }
+
+    if (paneChanged) {
+      this.lastPaneKey = paneKey;
+      const startIdx = this.activePanel === "gacha" ? 0 : 1;
+      Array.from(bodyEl.children).forEach((child, idx) => {
+        if (idx >= startIdx) child.classList.add("modal-pane-enter");
+      });
+    } else if (prevScroll > 0) {
+      bodyEl.scrollTop = prevScroll;
+    }
+
     hydrateSpringSegments(bodyEl);
     bindKineticRings(bodyEl);
     bindMagneticWaffles(bodyEl);
@@ -1075,7 +1282,7 @@ class BunkerGameApp {
                   const vtTag = f.unlocked && f.id !== "surface" ? `<span class="tier-pill is-t${vt}">${esc(getVisualTierLabel(vt))}</span>` : "";
                   const vtHint = nextVt ? `  Lv.${nextVt.targetLevel} 解锁${nextVt.label}` : "";
                   return `
-                    <div class="grouped-row">
+                    <div class="grouped-row${this.lastFlashKey === `floor:${f.id}` ? " is-just-upgraded" : ""}" data-flash-key="floor:${f.id}">
                       <div style="cursor:pointer" data-m-focus="${f.id}">
                         <div class="row-title">
                           <span class="floor-code">${esc(f.code)}</span>
@@ -1098,7 +1305,7 @@ class BunkerGameApp {
                       ? `<button type="button" class="action-btn is-gold" data-tech-up="${t.id}" ${data.points >= t.nextCost ? "" : "disabled"}>研发 (${t.nextCost})</button>`
                       : `<span style="font-size:var(--fs-sm);color:var(--ui-accent-cyan);font-weight:500">满级 Lv.${t.maxLevel}</span>`;
                     return `
-                      <div class="grouped-row">
+                      <div class="grouped-row${this.lastFlashKey === `tech:${t.id}` ? " is-just-upgraded" : ""}" data-flash-key="tech:${t.id}">
                         <div>
                           <div class="row-title">
                             <span>${esc(t.name)}</span>
@@ -1113,7 +1320,7 @@ class BunkerGameApp {
               </div>`
             : this.buildTab === "alchemy"
               ? `<div class="grouped-list">
-                  <div class="grouped-row is-highlight">
+                  <div class="grouped-row is-highlight${this.lastFlashKey === "alchemy:furnace" ? " is-just-upgraded" : ""}">
                     <div style="flex:1;min-width:0">
                       <div class="row-title">
                         <span class="floor-code">B6 琥珀调参炼丹炉</span>
@@ -1201,7 +1408,7 @@ class BunkerGameApp {
                       ? `<button type="button" class="action-btn is-cyan" data-relic-up="${r.id}" ${pr.starCores >= r.nextCost ? "" : "disabled"}>强化 (${r.nextCost} 星核)</button>`
                       : `<span style="font-size:var(--fs-sm);color:var(--ui-accent-gold);font-weight:600">满级 Lv.${r.maxLevel}</span>`;
                     return `
-                      <div class="grouped-row">
+                      <div class="grouped-row${this.lastFlashKey === `relic:${r.id}` ? " is-just-upgraded" : ""}" data-flash-key="relic:${r.id}">
                         <div>
                           <div class="row-title">
                             <span>${esc(r.name)}</span>
@@ -1219,11 +1426,14 @@ class BunkerGameApp {
 
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-btab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        this.sound.playTabSwitch();
         this.buildTab = btn.dataset.btab as BuildTab;
         this.renderPanel();
       });
     });
-    bodyEl.querySelector("[data-modal-stress]")?.addEventListener("click", () => void this.handleStartStressTest());
+    bodyEl.querySelector<HTMLElement>("[data-modal-stress]")?.addEventListener("click", (e) => {
+      void this.handleStartStressTest(e.currentTarget as HTMLElement);
+    });
     bodyEl.querySelector<HTMLSelectElement>("[data-alch-temp]")?.addEventListener("change", (e) => {
       this.alchemyParams.temp = (e.currentTarget as HTMLSelectElement).value;
     });
@@ -1233,12 +1443,16 @@ class BunkerGameApp {
     bodyEl.querySelector<HTMLSelectElement>("[data-alch-batch]")?.addEventListener("change", (e) => {
       this.alchemyParams.batch = (e.currentTarget as HTMLSelectElement).value;
     });
-    bodyEl.querySelector("[data-do-brew]")?.addEventListener("click", () => {
+    bodyEl.querySelector<HTMLElement>("[data-do-brew]")?.addEventListener("click", (e) => {
+      const origin = this.captureAnchorPoint(e.currentTarget as HTMLElement);
       void this.gateway.brewAlchemy(this.alchemyParams).then((res) => {
         this.appData = res.data;
         if (res.ok) {
           this.sound.playAlchemy();
-          if (res.isOom) this.canvas.celebrateFloor("b2", "显存炸炉焦香四溢", "#ff9e5c");
+          this.triggerRowFlash("alchemy:furnace");
+          if (res.isOom) this.canvas.celebrateFloor("b2", "显存炸炉焦香四溢", "#ff9e5c", "normal");
+          spawnFloatingDelta(this.root, origin, res.isOom ? "炼出废丹图鉴" : "开炉成丹成功", res.isOom ? "cyan" : "gold");
+          spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 6, res.isOom ? "cyan" : "gold");
         }
         this.syncCanvas();
         this.updateHud();
@@ -1248,6 +1462,7 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLElement>("[data-m-focus]").forEach((el) => {
       el.addEventListener("click", () => {
+        this.sound.playClick();
         const fid = el.dataset.mFocus as FloorId;
         this.closePanel();
         this.canvas.focusFloor(fid);
@@ -1256,16 +1471,24 @@ class BunkerGameApp {
       });
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-m-unlock]").forEach((btn) => {
-      btn.addEventListener("click", () => void this.handleUnlock(btn.dataset.mUnlock as FloorId));
+      btn.addEventListener("click", () => void this.handleUnlock(btn.dataset.mUnlock as FloorId, btn));
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-m-upgrade]").forEach((btn) => {
-      btn.addEventListener("click", () => void this.handleUpgrade(btn.dataset.mUpgrade as FloorId));
+      btn.addEventListener("click", () => void this.handleUpgrade(btn.dataset.mUpgrade as FloorId, btn));
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-tech-up]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.upgradeTech(btn.dataset.techUp!).then((res) => {
+        const tid = btn.dataset.techUp!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.upgradeTech(tid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`tech:${tid}`);
+            const tObj = this.appData.bunker.tech.find((x) => x.id === tid);
+            spawnFloatingDelta(this.root, origin, `${tObj?.name ?? "科技"} Lv.${tObj?.level ?? ""}`.trim(), "cyan");
+            spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 5, "cyan");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -1273,25 +1496,42 @@ class BunkerGameApp {
         });
       });
     });
-    bodyEl.querySelector("[data-do-ascend]")?.addEventListener("click", () => {
+    bodyEl.querySelector<HTMLElement>("[data-do-ascend]")?.addEventListener("click", (e) => {
+      const origin = this.captureAnchorPoint(e.currentTarget as HTMLElement);
       void this.gateway.ascendBunker().then((res) => {
         this.appData = res.data;
         if (res.ok) {
-          this.sound.playUpgrade();
-          this.canvas.celebrateFloor("b1", "算力飞升 新纪元开启", "#ffd866");
+          this.sound.playEvolution();
+          this.canvas.celebrateFloor("b1", "算力飞升 新纪元开启", "#ffd866", "evolution");
+          spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 11, "gold");
+          showEvolutionRibbon(
+            this.root,
+            "纪元飞升",
+            `踏入 ${this.appData.bunker.prestige.eraTitle}`,
+            `星核 ${this.appData.bunker.prestige.starCores} 枚  单层上限 +5`,
+            "gold",
+          );
         }
         this.syncCanvas();
         this.updateHud();
         this.renderInspector();
         this.renderPanel();
-        this.showToast(res.message);
+        if (!res.ok) this.showToast(res.message);
       });
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-relic-up]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.upgradeRelic(btn.dataset.relicUp!).then((res) => {
+        const rid = btn.dataset.relicUp!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.upgradeRelic(rid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`relic:${rid}`);
+            const rObj = this.appData.bunker.prestige.relics.find((x) => x.id === rid);
+            spawnFloatingDelta(this.root, origin, `${rObj?.name ?? "圣物"} Lv.${rObj?.level ?? ""}`.trim(), "cyan");
+            spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 6, "cyan");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -1342,7 +1582,7 @@ class BunkerGameApp {
                         }
                       </div>`;
                   return `
-                    <div class="grouped-row ${c.resonating ? "is-highlight" : ""}">
+                    <div class="grouped-row ${c.resonating ? "is-highlight" : ""}${this.lastFlashKey === `crew:${c.id}` ? " is-just-upgraded" : ""}" data-flash-key="crew:${c.id}">
                       <div>
                         <div class="row-title">
                           <span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span>
@@ -1391,7 +1631,7 @@ class BunkerGameApp {
                 ${data.bunker.vips
                   .map(
                     (v) => `
-                    <div class="vip-card ${v.isAdvisor ? "is-highlight" : ""}">
+                    <div class="vip-card ${v.isAdvisor ? "is-highlight" : ""}${this.lastFlashKey === `vip:${v.id}` ? " is-just-upgraded" : ""}" data-flash-key="vip:${v.id}">
                       <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
                         <img src="${(import.meta.env?.BASE_URL || "/").replace(/\/?$/, "/")}assets/bunker-aaa/troupe/${v.id}.webp" alt="${esc(v.name)}" style="width:48px;height:48px;border-radius:8px;object-fit:cover;border:1.5px solid ${v.accentColor};flex-shrink:0" />
                         <div style="min-width:0;flex:1">
@@ -1476,15 +1716,23 @@ class BunkerGameApp {
 
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-ctab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        this.sound.playTabSwitch();
         this.crewTab = btn.dataset.ctab as CrewTab;
         this.renderPanel();
       });
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-crew-recruit]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.recruitCrew(btn.dataset.crewRecruit!).then((res) => {
+        const cid = btn.dataset.crewRecruit!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.recruitCrew(cid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`crew:${cid}`);
+            spawnFloatingDelta(this.root, origin, "小马入驻 图鉴 +3%", "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 6, "gold");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -1494,9 +1742,13 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLSelectElement>("[data-crew-assign]").forEach((sel) => {
       sel.addEventListener("change", () => {
-        void this.gateway.assignCrew(sel.dataset.crewAssign!, sel.value as UndergroundFloorId | "").then((res) => {
+        const cid = sel.dataset.crewAssign!;
+        void this.gateway.assignCrew(cid, sel.value as UndergroundFloorId | "").then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playClick();
+          if (res.ok) {
+            this.sound.playClick();
+            this.triggerRowFlash(`crew:${cid}`);
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderInspector();
@@ -1507,9 +1759,17 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-crew-star]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.starUpCrew(btn.dataset.crewStar!).then((res) => {
+        const cid = btn.dataset.crewStar!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.starUpCrew(cid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playEvolution();
+            this.triggerRowFlash(`crew:${cid}`);
+            const cObj = this.appData.bunker.crew.find((x) => x.id === cid);
+            spawnFloatingDelta(this.root, origin, `升星成功 ${cObj?.stars ?? ""}星`, "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 7, "gold");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -1530,9 +1790,15 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-vip-gift]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.giftAiVip(btn.dataset.vipGift!).then((res) => {
+        const vid = btn.dataset.vipGift!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.giftAiVip(vid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playCoin();
+          if (res.ok) {
+            this.sound.playCoin();
+            this.triggerRowFlash(`vip:${vid}`);
+            spawnFloatingDelta(this.root, origin, "羁绊提升 +1", "cyan");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -1542,12 +1808,17 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-vip-advisor]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.setAdvisorVip(btn.dataset.vipAdvisor!).then((res) => {
+        const vid = btn.dataset.vipAdvisor!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.setAdvisorVip(vid).then((res) => {
           this.appData = res.data;
           if (res.ok) {
             this.sound.playUpgrade();
+            this.triggerRowFlash(`vip:${vid}`);
             if (this.appData.bunker.advisorVipId) {
-              this.canvas.celebrateFloor("b1", "首席顾问入驻 B1", "#ffd866");
+              this.canvas.celebrateFloor("b1", "首席顾问入驻 B1", "#ffd866", "milestone");
+              spawnFloatingDelta(this.root, origin, "B1 首席顾问就位", "gold");
+              spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 6, "gold");
             }
           }
           this.syncCanvas();
@@ -1563,9 +1834,13 @@ class BunkerGameApp {
         const sel = bodyEl.querySelector<HTMLSelectElement>(`[data-exp-crew="${mid}"]`);
         const cid = sel?.value || "";
         if (!cid) return;
+        const origin = this.captureAnchorPoint(btn);
         void this.gateway.startExpedition(mid, cid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playClick();
+          if (res.ok) {
+            this.sound.playClick();
+            spawnFloatingDelta(this.root, origin, "远征队已出发", "cyan");
+          }
           this.updateHud();
           this.renderPanel();
           this.showToast(res.message);
@@ -1574,11 +1849,20 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-exp-claim]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const origin = this.captureAnchorPoint(btn);
         void this.gateway.claimExpedition(btn.dataset.expClaim!).then((res) => {
           this.appData = res.data;
           if (res.ok) {
-            this.sound.playUpgrade();
-            this.canvas.celebrateFloor("b4", res.greatSuccess ? "远征大成功 x1.5" : "远征满载归来", "#ffd866");
+            if (res.greatSuccess) this.sound.playEvolution();
+            else this.sound.playUpgrade();
+            this.canvas.celebrateFloor(
+              "b4",
+              res.greatSuccess ? "远征大成功 x1.5" : "远征满载归来",
+              "#ffd866",
+              res.greatSuccess ? "milestone" : "normal",
+            );
+            spawnFloatingDelta(this.root, origin, res.greatSuccess ? "远征大成功 x1.5" : "战利品已入库", "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 7, "gold");
           }
           this.syncCanvas();
           this.updateHud();
@@ -1630,8 +1914,8 @@ class BunkerGameApp {
             ? `<div class="gacha-grid">
                 ${this.lastGachaRewards
                   .map(
-                    (r) => `
-                    <div class="gacha-card craft-surface is-${r.rarity}">
+                    (r, idx) => `
+                    <div class="gacha-card craft-surface is-${r.rarity}${this.gachaJustRolled ? " is-stagger" : ""}" style="--card-idx:${idx}">
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
                         <span class="rarity-tag rarity-${r.rarity}">${r.rarity}</span>
                         ${r.isNew ? `<span style="font-size:10px;color:var(--ui-state-ok);font-weight:600">NEW</span>` : ""}
@@ -1646,6 +1930,7 @@ class BunkerGameApp {
         }
       </div>
     `;
+    this.gachaJustRolled = false;
 
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-gacha-roll]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1659,11 +1944,18 @@ class BunkerGameApp {
             this.gachaSpinning = false;
             this.appData = res.data;
             this.lastGachaRewards = res.rewards;
-            this.sound.playCoin();
+            this.gachaJustRolled = true;
+            const ssrHit = res.rewards.find((r) => r.rarity === "SSR");
+            if (ssrHit) {
+              this.sound.playEvolution();
+              showEvolutionRibbon(this.root, "SSR 出货", ssrHit.name, ssrHit.detail, "gold");
+            } else {
+              this.sound.playCoin();
+            }
             this.syncCanvas();
             this.updateHud();
             this.renderPanel();
-            this.showToast(res.message);
+            if (!ssrHit) this.showToast(res.message);
           }, 420);
         });
       });
@@ -1752,7 +2044,7 @@ class BunkerGameApp {
             </div>
             ${wonderRailHtml}
             <div class="grouped-list">
-              <div class="grouped-row is-highlight">
+              <div class="grouped-row is-highlight${this.lastFlashKey === "wonder:contrib" ? " is-just-upgraded" : ""}">
                 <div style="flex:1;min-width:0">
                   <div class="row-title">
                     <span class="floor-code">投料共建</span>
@@ -1767,7 +2059,7 @@ class BunkerGameApp {
               ${wd.tiers
                 .map(
                   (wt) => `
-                  <div class="grouped-row ${wt.claimable ? "is-highlight" : ""}">
+                  <div class="grouped-row ${wt.claimable ? "is-highlight" : ""}${this.lastFlashKey === `wonder:${wt.tier}` ? " is-just-upgraded" : ""}">
                     <div>
                       <div class="row-title">
                         <span class="floor-code">阶段 ${wt.tier}（进度 ${wt.target}）</span>
@@ -1814,7 +2106,7 @@ class BunkerGameApp {
                         ? `<span style="font-size:11px;color:var(--ui-accent-gold)">需繁荣 ${m.minProsperity}</span>`
                         : `<span style="font-size:11px;color:var(--ui-text-secondary)">${pct}%</span>`;
                   return `
-                    <div class="grouped-row ${m.claimable ? "is-highlight" : ""}">
+                    <div class="grouped-row ${m.claimable ? "is-highlight" : ""}${this.lastFlashKey === `ms:${m.id}` ? " is-just-upgraded" : ""}">
                       <div>
                         <div class="row-title"><span>${esc(m.label)}</span><span class="floor-code">${esc(m.rewardSummary)}</span></div>
                         <div class="row-meta">领取门槛：全站达标且个人地堡繁荣度满 ${m.minProsperity}（当前 ${data.bunker.prosperity}）</div>
@@ -1882,21 +2174,28 @@ class BunkerGameApp {
 
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-rtab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        this.sound.playTabSwitch();
         this.rankTab = btn.dataset.rtab as RankTab;
         this.renderPanel();
       });
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-rperiod]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        this.sound.playTabSwitch();
         this.period = btn.dataset.rperiod as RankingPeriod;
         void this.refreshRankingOnly();
       });
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-kudos-uid]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const origin = this.captureAnchorPoint(btn);
         void this.gateway.sendKudos(btn.dataset.kudosUid!).then((res) => {
           this.appData = res.data;
           this.sound.playCoin();
+          if (res.awarded > 0) {
+            spawnFloatingDelta(this.root, origin, `+${res.awarded} 积分`, "ok");
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 4, "ok");
+          }
           this.updateHud();
           this.renderPanel();
           this.showToast(`请同站好友喝了冰红茶，获得 ${res.awarded} 积分`);
@@ -1905,9 +2204,16 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-claim-ms]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.claimMilestone(btn.dataset.claimMs!, stationTotal).then((res) => {
+        const mid = btn.dataset.claimMs!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.claimMilestone(mid, stationTotal).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`ms:${mid}`);
+            spawnFloatingDelta(this.root, origin, "周耗空投已入库", "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 8, "gold");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -1920,10 +2226,16 @@ class BunkerGameApp {
         void this.enterVisitMode(btn.dataset.visitUid!, btn.dataset.visitName || "");
       });
     });
-    bodyEl.querySelector("[data-wonder-contrib]")?.addEventListener("click", () => {
+    bodyEl.querySelector<HTMLElement>("[data-wonder-contrib]")?.addEventListener("click", (e) => {
+      const origin = this.captureAnchorPoint(e.currentTarget as HTMLElement);
       void this.gateway.contributeWonder(stationTotal).then((res) => {
         this.appData = res.data;
-        if (res.ok) this.sound.playCoin();
+        if (res.ok) {
+          this.sound.playCoin();
+          this.triggerRowFlash("wonder:contrib");
+          spawnFloatingDelta(this.root, origin, "奇观投料成功", "cyan");
+          spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 5, "cyan");
+        }
         this.syncCanvas();
         this.updateHud();
         this.renderPanel();
@@ -1932,9 +2244,16 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-wonder-claim]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.claimWonderTier(Number(btn.dataset.wonderClaim), stationTotal).then((res) => {
+        const tier = Number(btn.dataset.wonderClaim);
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.claimWonderTier(tier, stationTotal).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`wonder:${tier}`);
+            spawnFloatingDelta(this.root, origin, `奇观阶段 ${tier} 已领`, "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 8, "gold");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -2096,7 +2415,7 @@ class BunkerGameApp {
                         ? `<button type="button" class="action-btn is-gold" data-season-claim="${r.level}">领取</button>`
                         : `<span style="font-size:11px;color:var(--ui-text-secondary)">Lv.${r.level} 解锁</span>`;
                     return `
-                      <div class="grouped-row ${r.claimable ? "is-highlight" : ""}">
+                      <div class="grouped-row ${r.claimable ? "is-highlight" : ""}${this.lastFlashKey === `season:${r.level}` ? " is-just-upgraded" : ""}">
                         <div>
                           <div class="row-title">
                             <span class="floor-code">Lv.${r.level}</span>
@@ -2119,7 +2438,7 @@ class BunkerGameApp {
                         ? `<button type="button" class="action-btn is-gold" data-ach-claim="${a.id}">领取成就</button>`
                         : `<span style="font-size:11px;color:var(--ui-text-secondary)">${a.progress}/${a.target}</span>`;
                     return `
-                      <div class="grouped-row ${a.claimable ? "is-highlight" : ""}">
+                      <div class="grouped-row ${a.claimable ? "is-highlight" : ""}${this.lastFlashKey === `ach:${a.id}` ? " is-just-upgraded" : ""}">
                         <div style="flex:1;min-width:0">
                           <div class="row-title">
                             <span class="floor-code">${esc(a.category)}</span>
@@ -2139,14 +2458,20 @@ class BunkerGameApp {
 
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-qtab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        this.sound.playTabSwitch();
         this.questTab = btn.dataset.qtab as QuestTab;
         this.renderPanel();
       });
     });
-    bodyEl.querySelector("[data-q-checkin]")?.addEventListener("click", () => {
+    bodyEl.querySelector<HTMLElement>("[data-q-checkin]")?.addEventListener("click", (e) => {
+      const origin = this.captureAnchorPoint(e.currentTarget as HTMLElement);
       void this.gateway.checkin().then((res) => {
         this.appData = res.data;
         this.sound.playCoin();
+        if (!res.alreadyDone) {
+          spawnFloatingDelta(this.root, origin, `+${res.awarded} 积分 +1 扭蛋币`, "gold");
+          spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 8, "gold");
+        }
         this.syncCanvas();
         this.updateHud();
         this.renderPanel();
@@ -2159,9 +2484,16 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-season-claim]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.claimSeasonReward(Number(btn.dataset.seasonClaim)).then((res) => {
+        const lv = Number(btn.dataset.seasonClaim);
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.claimSeasonReward(lv).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`season:${lv}`);
+            spawnFloatingDelta(this.root, origin, `通行证 Lv.${lv} 已领`, "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-hud-points]", 6, "gold");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -2171,9 +2503,16 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-ach-claim]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.claimAchievement(btn.dataset.achClaim!).then((res) => {
+        const aid = btn.dataset.achClaim!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.claimAchievement(aid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playEvolution();
+            this.triggerRowFlash(`ach:${aid}`);
+            spawnFloatingDelta(this.root, origin, "永久产速 +2%", "ok");
+            spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 7, "ok");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -2317,7 +2656,7 @@ class BunkerGameApp {
                         ? `<button type="button" class="action-btn is-gold" style="height:28px;padding:0 8px;font-size:11px" data-chip-up="${ch.id}" ${data.points >= ch.upgradeCost ? "" : "disabled"}>强化 Lv.${ch.level + 1} (${ch.upgradeCost})</button>`
                         : `<span style="font-size:11px;color:var(--ui-accent-cyan)">满级 Lv.${ch.maxLevel}</span>`;
                     return `
-                      <div class="grouped-row ${ch.equippedOn.length > 0 ? "is-highlight" : ""}">
+                      <div class="grouped-row ${ch.equippedOn.length > 0 ? "is-highlight" : ""}${this.lastFlashKey === `chip:${ch.id}` ? " is-just-upgraded" : ""}" data-flash-key="chip:${ch.id}">
                         <div>
                           <div class="row-title">
                             <span class="rarity-tag rarity-${ch.rarity}">${ch.rarity}</span>
@@ -2364,15 +2703,24 @@ class BunkerGameApp {
 
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-xtab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        this.sound.playTabSwitch();
         this.codexTab = btn.dataset.xtab as CodexTab;
         this.renderPanel();
       });
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-chip-up]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.upgradeChip(btn.dataset.chipUp!).then((res) => {
+        const cid = btn.dataset.chipUp!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.upgradeChip(cid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playUpgrade();
+          if (res.ok) {
+            this.sound.playUpgrade();
+            this.triggerRowFlash(`chip:${cid}`);
+            const chObj = this.appData.bunker.chips.find((x) => x.id === cid);
+            spawnFloatingDelta(this.root, origin, `芯片 Lv.${chObj?.level ?? ""}`, "gold");
+            spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 5, "gold");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -2382,9 +2730,16 @@ class BunkerGameApp {
     });
     bodyEl.querySelectorAll<HTMLButtonElement>("[data-chip-forge]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        void this.gateway.forgeChip(btn.dataset.chipForge!).then((res) => {
+        const cid = btn.dataset.chipForge!;
+        const origin = this.captureAnchorPoint(btn);
+        void this.gateway.forgeChip(cid).then((res) => {
           this.appData = res.data;
-          if (res.ok) this.sound.playAlchemy();
+          if (res.ok) {
+            this.sound.playAlchemy();
+            this.triggerRowFlash(`chip:${cid}`);
+            spawnFloatingDelta(this.root, origin, "高阶芯片重铸成功", "cyan");
+            spawnFlyingOrbs(this.root, origin, "[data-stat-yield]", 7, "cyan");
+          }
           this.syncCanvas();
           this.updateHud();
           this.renderPanel();
@@ -2496,12 +2851,21 @@ class BunkerGameApp {
 
   private showToast(msg: string): void {
     const el = this.root.querySelector<HTMLElement>("[data-toast]")!;
+    if (this.toastTimer) window.clearTimeout(this.toastTimer);
+    if (this.toastLeaveTimer) window.clearTimeout(this.toastLeaveTimer);
+    el.classList.remove("is-leaving");
     el.textContent = msg;
     el.hidden = false;
-    if (this.toastTimer) window.clearTimeout(this.toastTimer);
+    el.style.animation = "none";
+    void el.offsetWidth;
+    el.style.animation = "";
+    this.toastLeaveTimer = window.setTimeout(() => {
+      el.classList.add("is-leaving");
+    }, 2750);
     this.toastTimer = window.setTimeout(() => {
       el.hidden = true;
-    }, 3000);
+      el.classList.remove("is-leaving");
+    }, 2980);
   }
 }
 

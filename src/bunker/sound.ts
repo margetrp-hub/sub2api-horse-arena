@@ -91,7 +91,13 @@ export class BunkerSoundEngine {
   }
 
   playClick(): void {
-    this.tone(420, 0.05, "triangle", 0.05);
+    this.tone(460, 0.045, "triangle", 0.048, 0);
+    this.tone(920, 0.03, "sine", 0.022, 0.014);
+  }
+
+  playTabSwitch(): void {
+    this.tone(580, 0.04, "sine", 0.032, 0);
+    this.tone(740, 0.05, "triangle", 0.028, 0.024);
   }
 
   playCoin(): void {
@@ -100,7 +106,13 @@ export class BunkerSoundEngine {
   }
 
   playUpgrade(): void {
-    [392, 523, 659, 784].forEach((f, idx) => this.tone(f, 0.11, "triangle", 0.055, idx * 0.06));
+    [392, 523, 659, 784, 1046].forEach((f, idx) => this.tone(f, 0.12, idx === 4 ? "sine" : "triangle", idx === 4 ? 0.048 : 0.055, idx * 0.052));
+  }
+
+  playEvolution(): void {
+    [392, 494, 587, 784, 988, 1175, 1568].forEach((f, idx) =>
+      this.tone(f, 0.18, idx >= 4 ? "sine" : "triangle", 0.056 - idx * 0.003, idx * 0.058),
+    );
   }
 
   playDig(): void {

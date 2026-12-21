@@ -256,6 +256,7 @@ input:focus-visible {
 }
 
 .gauge-cell {
+  position: relative;
   height: 36px;
   padding: 0 11px;
   border: 0;
@@ -317,6 +318,7 @@ input:focus-visible {
 }
 
 .fever-hud-btn {
+  position: relative;
   height: 36px;
   padding: 0 11px;
   display: inline-flex;
@@ -454,6 +456,7 @@ input:focus-visible {
 }
 
 .square-btn {
+  position: relative;
   width: 36px;
   height: 36px;
   display: inline-grid;
@@ -556,13 +559,27 @@ input:focus-visible {
 }
 
 .dock-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
+  transition-duration: 60ms;
 }
 
 .dock-btn.is-active {
   background: linear-gradient(180deg, #e5aa46 0%, #a6661a 100%);
   border-color: #f7dc9c;
   color: var(--ui-accent-gold-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 224, 0.45), 0 0 14px rgba(232, 181, 92, 0.25);
+}
+
+.dock-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 3px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(30, 18, 8, 0.52);
+  pointer-events: none;
 }
 
 .dock-btn span {
@@ -603,6 +620,7 @@ input:focus-visible {
 }
 
 .zoom-btn {
+  position: relative;
   width: 34px;
   height: 34px;
   border: 0;
@@ -633,13 +651,24 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  overflow: hidden;
   z-index: 20;
-  animation: inspectorSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: inspectorSlideIn 0.24s var(--ui-k-ease);
+}
+
+.floor-inspector.is-closing {
+  animation: inspectorSlideOut 0.16s var(--ui-k-ease-out) forwards;
+  pointer-events: none;
 }
 
 @keyframes inspectorSlideIn {
-  from { opacity: 0; transform: translateX(12px) scale(0.98); }
+  from { opacity: 0; transform: translateX(14px) scale(0.985); }
   to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes inspectorSlideOut {
+  from { opacity: 1; transform: translateX(0) scale(1); }
+  to { opacity: 0; transform: translateX(12px) scale(0.985); }
 }
 
 .tier-pill {
@@ -749,6 +778,22 @@ input:focus-visible {
   place-items: center;
   padding: 16px;
   z-index: 30;
+  animation: backdropFadeIn 0.18s ease-out;
+}
+
+.modal-backdrop.is-closing {
+  animation: backdropFadeOut 0.16s ease-in forwards;
+  pointer-events: none;
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes backdropFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 .modal-backdrop[hidden] {
@@ -761,12 +806,30 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: modalSpringIn 0.24s cubic-bezier(0.22, 1.12, 0.36, 1);
+  animation: modalSpringIn 0.26s var(--ui-k-ease);
+}
+
+.modal-backdrop.is-closing .brass-modal {
+  animation: modalSpringOut 0.16s var(--ui-k-ease-out) forwards;
 }
 
 @keyframes modalSpringIn {
-  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes modalSpringOut {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(10px) scale(0.98); }
+}
+
+.modal-pane-enter {
+  animation: paneReveal 0.2s var(--ui-k-ease-out);
+}
+
+@keyframes paneReveal {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .modal-header {
@@ -795,10 +858,17 @@ input:focus-visible {
   display: inline-grid;
   place-items: center;
   cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 180ms var(--ui-k-ease);
 }
 
 .close-btn:hover {
   border-color: var(--ui-border-brass);
+  background: rgba(62, 45, 32, 0.92);
+}
+
+.close-btn:active {
+  transform: scale(0.93);
+  transition-duration: 55ms;
 }
 
 .modal-body {
@@ -828,16 +898,17 @@ input:focus-visible {
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
-  transition: opacity 140ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 180ms ease, filter 160ms ease, transform 130ms var(--ui-k-ease-out);
+  transition: opacity 140ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 180ms ease, filter 160ms ease, transform 220ms var(--ui-k-ease);
 }
 
 .action-btn:hover:not(:disabled) {
   filter: brightness(1.07);
-  box-shadow: inset 0 1px 0 rgba(255, 245, 218, 0.24), 0 0 12px rgba(232, 181, 92, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 245, 218, 0.26), 0 0 12px rgba(232, 181, 92, 0.18);
 }
 
 .action-btn:active:not(:disabled) {
-  transform: scale(0.975);
+  transform: scale(0.962);
+  transition-duration: 55ms;
 }
 
 .action-btn:disabled {
@@ -1037,19 +1108,29 @@ input:focus-visible {
   top: 68px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 14px;
+  padding: 8px 14px 8px 12px;
+  border-left: 3px solid var(--ui-accent-gold);
   font-size: var(--fs-md);
   font-weight: 500;
   color: var(--ui-text-primary);
   z-index: 40;
   pointer-events: none;
   white-space: nowrap;
-  animation: toastDropIn 0.22s cubic-bezier(0.22, 1.15, 0.36, 1);
+  animation: toastDropIn 0.24s var(--ui-k-ease);
+}
+
+.toast-banner.is-leaving {
+  animation: toastFadeOut 0.2s ease-in forwards;
 }
 
 @keyframes toastDropIn {
-  from { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+  from { opacity: 0; transform: translate(-50%, -10px) scale(0.96); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+@keyframes toastFadeOut {
+  from { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -8px) scale(0.97); }
 }
 
 .toast-banner[hidden] {
@@ -1184,6 +1265,7 @@ input:focus-visible {
     width: auto;
     max-height: 46dvh;
     overflow-y: auto;
+    overflow-x: hidden;
   }
   .modal-backdrop {
     align-items: end;
@@ -2088,11 +2170,257 @@ input:focus-visible {
   }
 }
 
+/* ============================================================================
+   Tactile Micro-Interactions, Upgrade Celebration FX & Flying Orbs Layer
+   ============================================================================ */
+.fx-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 44;
+}
+
+.fx-ripple-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.fx-ripple-wave {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 240, 198, 0.48) 0%, rgba(232, 181, 92, 0.24) 48%, transparent 74%);
+  transform: scale(0);
+  opacity: 0.9;
+  animation: fxRippleExpand 480ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+.fx-ripple-wave.is-cyan {
+  background: radial-gradient(circle, rgba(220, 252, 255, 0.5) 0%, rgba(92, 230, 255, 0.28) 48%, transparent 74%);
+}
+
+@keyframes fxRippleExpand {
+  to {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+
+/* Floating Micro-Delta Callout Pill above clicked Upgrade/Claim button */
+.fx-delta-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  background: rgba(24, 16, 11, 0.94);
+  border: 1px solid #f5ce7d;
+  color: #ffe8a6;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 14px rgba(245, 206, 125, 0.34);
+  animation: fxDeltaFloat 1180ms cubic-bezier(0.18, 0.96, 0.32, 1) forwards;
+}
+
+.fx-delta-pill.is-cyan {
+  border-color: #7eeeff;
+  color: #c9f8ff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 14px rgba(92, 230, 255, 0.36);
+}
+
+.fx-delta-pill.is-ok {
+  border-color: #6ee7a8;
+  color: #c7f9de;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 14px rgba(87, 214, 141, 0.36);
+}
+
+@keyframes fxDeltaFloat {
+  0% { opacity: 0; transform: translate(-50%, -65%) scale(0.82); }
+  16% { opacity: 1; transform: translate(-50%, -125%) scale(1.05); }
+  32% { opacity: 1; transform: translate(-50%, -142%) scale(1); }
+  76% { opacity: 1; transform: translate(-50%, -185%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -225%) scale(0.95); }
+}
+
+/* Curved-Arc Flying Resource Orbs */
+.fx-fly-orb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fff9e0 0%, #f5ce7d 55%, #b8741e 100%);
+  box-shadow: 0 0 10px rgba(245, 206, 125, 0.9), 0 0 20px rgba(245, 206, 125, 0.45);
+  will-change: transform, opacity;
+}
+
+.fx-fly-orb.is-cyan {
+  background: radial-gradient(circle at 35% 35%, #f2feff 0%, #7eeeff 55%, #2396b8 100%);
+  box-shadow: 0 0 10px rgba(92, 230, 255, 0.92), 0 0 20px rgba(92, 230, 255, 0.45);
+}
+
+.fx-fly-orb.is-ok {
+  background: radial-gradient(circle at 35% 35%, #eefff5 0%, #6ee7a8 55%, #238c55 100%);
+  box-shadow: 0 0 10px rgba(87, 214, 141, 0.92);
+}
+
+/* HUD Gauge Arrival Rim Pulse (Pure Optical Glow, ZERO Layout/Size Shift) */
+.is-gauge-hit {
+  animation: fxGaugeRimHit 440ms ease-out;
+}
+
+@keyframes fxGaugeRimHit {
+  0% { border-color: #ffe8a8; box-shadow: inset 0 1px 0 rgba(255, 248, 224, 0.48), 0 0 22px rgba(245, 206, 125, 0.52), 0 10px 26px rgba(0, 0, 0, 0.44); }
+  100% { border-color: var(--ui-border-brass); box-shadow: inset 0 1px 0 rgba(255, 236, 196, 0.2), 0 10px 26px rgba(0, 0, 0, 0.44); }
+}
+
+/* In-Modal / Inspector Instant Upgrade Specular Sweep (ZERO Size Shift) */
+.grouped-row.is-just-upgraded,
+.vip-card.is-just-upgraded {
+  position: relative;
+  overflow: hidden;
+  animation: fxRowUpgradeGlow 860ms ease-out;
+}
+
+.grouped-row.is-just-upgraded::after,
+.vip-card.is-just-upgraded::after,
+.floor-inspector.is-just-upgraded::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 0%, rgba(255, 236, 180, 0.34) 46%, rgba(126, 238, 255, 0.16) 56%, transparent 100%);
+  transform: translateX(-110%);
+  animation: fxSpecularSweep 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.floor-inspector.is-just-upgraded {
+  animation: fxGaugeRimHit 680ms ease-out;
+}
+
+.tier-step.is-just-reached {
+  animation: fxTierPulse 840ms ease-out;
+}
+
+@keyframes fxRowUpgradeGlow {
+  0% { background: rgba(245, 206, 125, 0.28); }
+  100% { background: transparent; }
+}
+
+@keyframes fxSpecularSweep {
+  to { transform: translateX(120%); }
+}
+
+@keyframes fxTierPulse {
+  0% { border-color: #fff2c2; background: rgba(245, 206, 125, 0.42); box-shadow: 0 0 14px rgba(245, 206, 125, 0.55); }
+  100% { border-color: var(--ui-border-focus); background: rgba(217, 164, 78, 0.16); box-shadow: none; }
+}
+
+/* Staggered Gacha Card Reveal */
+.gacha-card.is-stagger {
+  animation: fxCardPopIn 320ms var(--ui-k-ease) both;
+  animation-delay: calc(var(--card-idx, 0) * 40ms);
+}
+
+@keyframes fxCardPopIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Cinematic Non-Blocking Evolution / Milestone Ribbon */
+.fx-evo-ribbon {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(48, 34, 22, 0.96) 0%, rgba(24, 16, 11, 0.96) 100%);
+  border: 1px solid #ffe49c;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.36),
+    0 12px 32px rgba(0, 0, 0, 0.62),
+    0 0 28px rgba(245, 206, 125, 0.38);
+  white-space: nowrap;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  animation: fxRibbonIn 340ms var(--ui-k-ease);
+}
+
+.fx-evo-ribbon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 246, 214, 0.4) 50%, transparent 80%);
+  transform: translateX(-110%);
+  animation: fxSpecularSweep 820ms 120ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+}
+
+.fx-evo-ribbon.is-cyan {
+  border-color: #7eeeff;
+  box-shadow:
+    inset 0 1px 0 rgba(220, 252, 255, 0.36),
+    0 12px 32px rgba(0, 0, 0, 0.62),
+    0 0 28px rgba(92, 230, 255, 0.38);
+}
+
+.fx-evo-ribbon.is-leaving {
+  animation: toastFadeOut 240ms ease-in forwards;
+}
+
+.fx-evo-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ebb34f 0%, #ad6b1a 100%);
+  color: #1e1208;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fx-evo-ribbon.is-cyan .fx-evo-badge {
+  background: rgba(38, 134, 164, 0.96);
+  color: #f0fcff;
+}
+
+.fx-evo-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff2cc;
+}
+
+.fx-evo-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ui-accent-cyan);
+}
+
+@keyframes fxRibbonIn {
+  from { opacity: 0; transform: translate(-50%, -14px) scale(0.92); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mascot-avatar,
   .gacha-orb.is-shaking,
   .live-dot,
-  .collect-btn:not(:disabled) {
+  .collect-btn:not(:disabled),
+  .fx-ripple-wave,
+  .fx-delta-pill,
+  .fx-evo-ribbon,
+  .grouped-row.is-just-upgraded,
+  .gacha-card.is-stagger {
     animation: none;
   }
   .ui-rolling-ribbon,
