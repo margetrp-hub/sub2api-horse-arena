@@ -323,6 +323,7 @@ function dayHistory(aggregate, nowSeconds, timezoneOffsetMinutes) {
 export function buildRankingSnapshot({
   rows,
   historyRows = rows,
+  stationTopModel: externalStationTopModel = "",
   period = "week",
   start,
   end,
@@ -411,6 +412,9 @@ export function buildRankingSnapshot({
       stationTopModel = mName;
       stationTopTokens = mTokens;
     }
+  }
+  if (!stationTopModel && externalStationTopModel) {
+    stationTopModel = String(externalStationTopModel).trim();
   }
   const stationFav = mapModelToSquadVip(stationTopModel);
 

@@ -170,6 +170,14 @@ test("Sub2API adapter requests the admin ranking and trend contracts", async () 
         },
       });
     }
+    if (url.pathname.endsWith("/models")) {
+      return Response.json({
+        code: 0,
+        data: {
+          models: [{ model: "claude-sonnet-4", total_tokens: 9000 }],
+        },
+      });
+    }
     return Response.json({
       code: 0,
       data: {
@@ -204,12 +212,14 @@ test("Sub2API adapter requests the admin ranking and trend contracts", async () 
     );
     assert.equal(data.rows[0].tokenUsed, 2400);
     assert.equal(data.historyRows[0].createdAt > 0, true);
+    assert.equal(data.stationTopModel, "claude-sonnet-4");
     assert.deepEqual(currentUser, { id: 7, name: "alice@example.com" });
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     assert.equal(calls[0].headers["x-api-key"], "private-test-key");
     assert.equal(calls[0].url.searchParams.get("limit"), "50");
     assert.equal(calls[1].url.searchParams.get("granularity"), "day");
-    assert.equal(calls[2].headers.Authorization, "Bearer signed-user-token");
+    assert.equal(calls[2].url.pathname.endsWith("/models"), true);
+    assert.equal(calls[3].headers.Authorization, "Bearer signed-user-token");
   } finally {
     globalThis.fetch = originalFetch;
   }

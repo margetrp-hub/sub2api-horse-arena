@@ -57,6 +57,8 @@ export function getConfig(env = process.env) {
       env.SUB2API_RANKING_PATH || "/api/v1/admin/dashboard/users-ranking",
     sub2ApiTrendPath:
       env.SUB2API_TREND_PATH || "/api/v1/admin/dashboard/users-trend",
+    sub2ApiModelsPath:
+      env.SUB2API_MODELS_PATH || "/api/v1/admin/dashboard/models",
     sub2ApiLimit: Math.max(
       12,
       Math.min(50, envNumber("SUB2API_QUERY_LIMIT", 50, env)),
@@ -305,7 +307,32 @@ async function fetchSub2ApiData(config, range) {
     // enhancement and may not exist on older Sub2API deployments.
   }
 
-  return { rows, historyRows };
+  let stationTopModel = "";
+  try {
+    const modelsUrl = new URL(`${config.sub2ApiBaseUrl}${config.sub2ApiModelsPath}`);
+    modelsUrl.searchParams.set("start_date", dateInTimezone(range.start, config.timezoneOffsetMinutes));
+    modelsUrl.searchParams.set("end_date", dateInTimezone(Math.max(range.start, range.end - 1), config.timezoneOffsetMinutes));
+    modelsUrl.searchParams.set("timezone", config.sub2ApiTimezone);
+    const modelsPayload = await requestJson(
+      modelsUrl,
+      authHeaders(config, "sub2api"),
+      config.timeoutMs,
+    );
+    const list = Array.isArray(modelsPayload?.data?.models) ? modelsPayload.data.models : [];
+    let bestTokens = -1;
+    for (const item of list) {
+      const tok = Number(item?.total_tokens ?? item?.tokens ?? 0);
+      const name = String(item?.model ?? item?.model_name ?? "").trim();
+      if (name && Number.isFinite(tok) && tok > bestTokens) {
+        bestTokens = tok;
+        stationTopModel = name;
+      }
+    }
+  } catch {
+    // Optional Sub2API models distribution endpoint for favorite AI squad affinity
+  }
+
+  return { rows, historyRows, stationTopModel };
 }
 
 export async function fetchUsageData(config, range) {
@@ -346,6 +373,7 @@ export function createRankingService(config, fetchData = fetchUsageData) {
     const value = buildRankingSnapshot({
       rows: primaryData.rows,
       historyRows: historyData.historyRows ?? historyData.rows,
+      stationTopModel: primaryData.stationTopModel || historyData.stationTopModel || "",
       period: normalizedPeriod,
       start: primaryRange.start,
       end: primaryRange.end,
